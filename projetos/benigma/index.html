@@ -41,6 +41,62 @@
       <p id="feedback" class="feedback" role="status"></p>
       <p id="error" class="error" role="alert" hidden></p>
 
+      <section class="card" id="trabalho" aria-labelledby="trabalho-title">
+      <div class="card-head">
+        <h2 id="trabalho-title">Texto</h2>
+        <p class="hint">Usando a chave <strong id="active-name">nenhuma</strong>.</p>
+      </div>
+
+      <div class="modes" role="tablist" aria-label="Operação">
+        <button type="button" id="tab-encrypt" role="tab" aria-selected="true" aria-controls="panel-encrypt">Criptografar</button>
+        <button type="button" id="tab-decrypt" role="tab" aria-selected="false" aria-controls="panel-decrypt" tabindex="-1">Descriptografar</button>
+      </div>
+
+      <div id="panel-encrypt" role="tabpanel" aria-labelledby="tab-encrypt">
+        <label for="plain-text">Texto</label>
+        <textarea id="plain-text" rows="6" placeholder="Cole o texto que vai ser publicado cifrado."></textarea>
+        <button type="button" class="primary" id="encrypt-btn">Criptografar</button>
+        <label for="cipher-preview">Texto cifrado</label>
+        <pre id="cipher-preview" class="preview is-empty">O texto em pares aparece aqui.</pre>
+        <p class="hint">Os espaços só separam os pares para leitura. O que se publica é a cifra de pares — não é AES e não é base64.</p>
+        <div class="row">
+          <button type="button" class="secondary" id="copy-cipher" disabled>Copiar texto cifrado</button>
+        </div>
+      </div>
+
+      <div id="panel-decrypt" role="tabpanel" aria-labelledby="tab-decrypt" hidden>
+        <label for="cipher-input">Texto cifrado</label>
+        <textarea id="cipher-input" rows="6" spellcheck="false" autocapitalize="off" placeholder="Cole os pares. Espaços e quebras de linha de formatação são ignorados."></textarea>
+        <button type="button" class="primary" id="decrypt-btn">Descriptografar</button>
+        <label for="plain-preview">Texto aberto</label>
+        <textarea id="plain-preview" rows="6" readonly placeholder="O texto aberto aparece aqui."></textarea>
+        <button type="button" class="secondary" id="copy-plain" disabled>Copiar texto</button>
+      </div>
+
+      </section>
+
+      <section class="card pairs-overview" id="tabela-pares" aria-labelledby="tabela-pares-title">
+        <div class="card-head">
+          <h2 id="tabela-pares-title">Tabela de pares do alfabeto</h2>
+          <p class="hint">Cada caractere do alfabeto da chave ativa, com os seus três pares de dois caracteres logo à frente. Edite qualquer par direto na tabela: a alteração é conferida enquanto você digita e passa a valer assim que o mapa fica válido.</p>
+        </div>
+        <p id="tabela-pares-empty" class="hint">Gere ou importe uma chave para ver a tabela.</p>
+        <p id="tabela-pares-status" class="pairs-overview-status" role="status" aria-live="polite" hidden></p>
+        <div id="tabela-pares-wrap" class="pairs-overview-wrap" hidden>
+          <table class="pairs-overview-table">
+            <thead>
+              <tr>
+                <th scope="col">Caractere</th>
+                <th scope="col">Par 1</th>
+                <th scope="col">Par 2</th>
+                <th scope="col">Par 3</th>
+              </tr>
+            </thead>
+            <tbody id="tabela-pares-body"></tbody>
+          </table>
+        </div>
+      </section>
+
       <div class="layout">
         <section class="card" id="chave" aria-labelledby="chave-title">
           <div class="card-head">
@@ -81,7 +137,7 @@
             <option value="passthrough">Deixar passar</option>
           </select>
           <p class="hint">
-            Rejeitar é o caminho do desafio: o texto só usa o alfabeto. Deixar passar copia o símbolo, desde que ele não seja um caractere de par e não grude neles. Espaço e quebra de linha sempre precisam estar no alfabeto.
+            No modo rejeitar, o texto só usa o alfabeto. Deixar passar copia o símbolo, desde que ele não seja um caractere de par e não grude neles. Espaço e quebra de linha sempre precisam estar no alfabeto.
           </p>
 
           <div class="row">
@@ -112,7 +168,7 @@
           <details>
             <summary>Proteger o arquivo da chave com AES</summary>
             <p class="hint">
-              A senha AES só embrulha o mapa, para guardar ou enviar. O texto publicado continua sendo os pares — de propósito, para um desafio público poder tentar quebrar.
+              A senha AES só embrulha o mapa, para guardar ou enviar. O texto publicado continua sendo os pares — de propósito.
             </p>
             <label for="aes-pass">Senha AES</label>
             <div class="row">
@@ -121,7 +177,7 @@
             </div>
             <button type="button" class="secondary" id="protect-key" disabled>Gerar arquivo protegido</button>
             <label for="aes-output">Arquivo protegido</label>
-            <textarea id="aes-output" rows="3" readonly spellcheck="false" placeholder="Isto não é o texto do desafio."></textarea>
+            <textarea id="aes-output" rows="3" readonly spellcheck="false" placeholder="O arquivo protegido aparece aqui."></textarea>
             <div class="row">
               <button type="button" class="secondary" id="copy-aes" disabled>Copiar arquivo AES</button>
               <button type="button" class="secondary" id="download-aes" disabled>Baixar arquivo AES</button>
@@ -144,54 +200,6 @@
               <button type="button" class="secondary" id="vault-clear">Apagar cofre</button>
             </div>
           </details>
-        </section>
-
-        <section class="card" id="trabalho" aria-labelledby="trabalho-title">
-          <div class="card-head">
-            <h2 id="trabalho-title">Texto</h2>
-            <p class="hint">Usando a chave <strong id="active-name">nenhuma</strong>.</p>
-          </div>
-
-          <div class="modes" role="tablist" aria-label="Operação">
-            <button type="button" id="tab-encrypt" role="tab" aria-selected="true" aria-controls="panel-encrypt">Criptografar</button>
-            <button type="button" id="tab-decrypt" role="tab" aria-selected="false" aria-controls="panel-decrypt" tabindex="-1">Descriptografar</button>
-            <button type="button" id="tab-challenge" role="tab" aria-selected="false" aria-controls="panel-challenge" tabindex="-1">Desafio</button>
-          </div>
-
-          <div id="panel-encrypt" role="tabpanel" aria-labelledby="tab-encrypt">
-            <label for="plain-text">Texto</label>
-            <textarea id="plain-text" rows="6" placeholder="Cole o texto que vai ser publicado cifrado."></textarea>
-            <button type="button" class="primary" id="encrypt-btn">Criptografar</button>
-            <label for="cipher-preview">Texto cifrado</label>
-            <pre id="cipher-preview" class="preview is-empty">O texto em pares aparece aqui.</pre>
-            <p class="hint">Os espaços só separam os pares para leitura. O que se publica é a cifra de pares — não é AES e não é base64.</p>
-            <div class="row">
-              <button type="button" class="secondary" id="copy-cipher" disabled>Copiar texto cifrado</button>
-              <button type="button" class="secondary" id="open-challenge" disabled>Levar ao desafio</button>
-            </div>
-          </div>
-
-          <div id="panel-decrypt" role="tabpanel" aria-labelledby="tab-decrypt" hidden>
-            <label for="cipher-input">Texto cifrado</label>
-            <textarea id="cipher-input" rows="6" spellcheck="false" autocapitalize="off" placeholder="Cole os pares. Espaços e quebras de linha de formatação são ignorados."></textarea>
-            <button type="button" class="primary" id="decrypt-btn">Descriptografar</button>
-            <label for="plain-preview">Texto aberto</label>
-            <textarea id="plain-preview" rows="6" readonly placeholder="O texto aberto aparece aqui."></textarea>
-            <button type="button" class="secondary" id="copy-plain" disabled>Copiar texto</button>
-          </div>
-
-          <div id="panel-challenge" role="tabpanel" aria-labelledby="tab-challenge" hidden>
-            <p class="hint">
-              O desafio leva o nome da chave e os pares. O mapa não entra. É isto que um desafio público mostra — e o que dá para tentar quebrar. Para isso, use o modo rejeitar.
-            </p>
-            <label for="challenge-cipher">Texto cifrado do desafio</label>
-            <textarea id="challenge-cipher" rows="5" spellcheck="false" autocapitalize="off" placeholder="Cifre um texto ou cole os pares."></textarea>
-            <pre id="challenge-preview" class="preview is-empty">O anúncio do desafio aparece aqui.</pre>
-            <div class="row">
-              <button type="button" class="secondary" id="copy-challenge" disabled>Copiar desafio</button>
-              <button type="button" class="secondary" id="download-challenge" disabled>Baixar JSON</button>
-            </div>
-          </div>
         </section>
       </div>
 
@@ -229,7 +237,7 @@
 
       <footer class="footnote">
         <p>
-          O texto publicado é só a cifra de pares, de propósito: com texto longo dá para estudar frequências e tentar quebrar a chave. Três opções por símbolo atrapalham, não impedem. AES-GCM fica nos bastidores, para embrulhar o arquivo da chave ou o cofre — nunca o desafio.
+          O texto publicado é só a cifra de pares, de propósito: com texto longo dá para estudar frequências e tentar quebrar a chave. Três opções por símbolo atrapalham, não impedem. AES-GCM fica nos bastidores, para embrulhar o arquivo da chave ou o cofre.
         </p>
         <p>
           Quem tem o mapa lê o texto e pode repassar a chave. A página pode ir num iframe; o módulo <code>src/crypto</code> não depende da tela.
@@ -239,6 +247,300 @@
     <noscript>
       <p class="noscript">Esta ferramenta precisa de JavaScript e de Web Crypto no navegador.</p>
     </noscript>
-      <script src="./assets/index-Cighj4BT.js"></script>
+      <style>
+        .pairs-overview { margin-top: 1rem; margin-bottom: 1rem; }
+        .pairs-overview-wrap { border: 1px solid var(--line); border-radius: 12px; max-height: 32rem; overflow: auto; }
+        .pairs-overview-table { border-collapse: collapse; width: 100%; font-family: var(--mono); }
+        .pairs-overview-table th, .pairs-overview-table td { border-bottom: 1px solid var(--line); padding: .35rem .6rem; text-align: center; white-space: nowrap; }
+        .pairs-overview-table thead th { position: sticky; top: 0; background: #fbf6ec; font-size: .85rem; }
+        .pairs-overview-table tbody th { font-size: 1.15rem; font-weight: 700; text-align: left; }
+        .pairs-overview-table tbody tr:nth-child(even) { background: rgba(0,0,0,.03); }
+        .pairs-overview-table input { width: 5.5rem; min-height: 38px; text-align: center; font-family: var(--mono); font-size: 1.05rem; letter-spacing: .06em; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; }
+        .pairs-overview-table input.is-invalid { border: 2px solid #b3261e; background: #fdecea; }
+        .pairs-overview-status { margin: .4rem 0 .7rem; padding: .5rem .7rem; border-radius: 8px; font-size: .95rem; }
+        .pairs-overview-status.is-error { background: #fdecea; color: #7a1a14; border: 1px solid #e6a9a4; }
+        .pairs-overview-status.is-ok { background: #e8f5e9; color: #1b5e20; border: 1px solid #a5d6a7; }
+      </style>
+      <script>
+        (function () {
+          var mapBody = document.getElementById("map-body");
+          var body = document.getElementById("tabela-pares-body");
+          var wrap = document.getElementById("tabela-pares-wrap");
+          var empty = document.getElementById("tabela-pares-empty");
+          var status = document.getElementById("tabela-pares-status");
+          var pairCharsInput = document.getElementById("pair-chars");
+          var applyMapBtn = document.getElementById("apply-map");
+          var errorBox = document.getElementById("error");
+          if (!mapBody || !body || !wrap || !empty || !status || !applyMapBtn) return;
+
+          var segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("pt-BR", { granularity: "grapheme" }) : null;
+          var allowed = null;
+          var pendingInvalid = false;
+          var syncing = false;
+
+          function graphemes(text) {
+            if (!text) return [];
+            var nfc = text.normalize("NFC");
+            if (!segmenter) return Array.from(nfc);
+            return Array.from(segmenter.segment(nfc), function (part) { return part.segment; });
+          }
+
+          function label(symbol) {
+            if (symbol === " ") return "espaço";
+            if (symbol === "\n") return "quebra de linha";
+            if (symbol === "\t") return "tabulação";
+            return symbol;
+          }
+
+          function show(value) {
+            if (value === "") return "(vazio)";
+            return '"' + value + '"';
+          }
+
+          function snapshotAllowed() {
+            allowed = pairCharsInput ? graphemes(pairCharsInput.value) : null;
+          }
+
+          function mapRows() {
+            return Array.prototype.map.call(mapBody.querySelectorAll("tr"), function (row) {
+              var symbol = "";
+              try { symbol = decodeURIComponent(row.dataset.symbol || ""); } catch (e) { symbol = row.dataset.symbol || ""; }
+              var inputs = [null, null, null];
+              row.querySelectorAll("input[data-slot]").forEach(function (input) {
+                var slot = Number(input.dataset.slot);
+                if (slot >= 0 && slot < 3) inputs[slot] = input;
+              });
+              return { symbol: symbol, inputs: inputs };
+            });
+          }
+
+          function tableInputs() {
+            return Array.prototype.slice.call(body.querySelectorAll("input[data-slot]"));
+          }
+
+          function setStatus(message, tone) {
+            status.textContent = message;
+            status.className = "pairs-overview-status" + (tone ? " is-" + tone : "");
+            status.hidden = !message;
+          }
+
+          function validate() {
+            var inputs = tableInputs();
+            var problems = [];
+            var seen = new Map();
+            inputs.forEach(function (input) { input.classList.remove("is-invalid"); input.removeAttribute("aria-invalid"); });
+            function mark(input) { input.classList.add("is-invalid"); input.setAttribute("aria-invalid", "true"); }
+            inputs.forEach(function (input) {
+              var value = input.value.trim();
+              var parts = graphemes(value);
+              var where = label(input.dataset.symbol) + ", Par " + (Number(input.dataset.slot) + 1);
+              if (parts.length !== 2) {
+                problems.push(where + ": o par " + show(value) + " precisa ter exatamente 2 caracteres.");
+                mark(input);
+                return;
+              }
+              if (allowed) {
+                var outside = parts.filter(function (part) { return allowed.indexOf(part) === -1; });
+                if (outside.length) {
+                  problems.push(where + ": o par " + show(value) + " usa caractere fora do conjunto de pares (" + outside.join(", ") + ").");
+                  mark(input);
+                }
+              }
+              if (seen.has(value)) {
+                var other = seen.get(value);
+                problems.push("O par " + show(value) + " está repetido (" + other.where + " e " + where + "). Cada par só pode pertencer a um símbolo.");
+                mark(input);
+                mark(other.input);
+              } else {
+                seen.set(value, { input: input, where: where });
+              }
+            });
+            return problems;
+          }
+
+          function sameAsMap() {
+            var rows = mapRows();
+            return tableInputs().every(function (input) {
+              var row = rows[Number(input.dataset.row)];
+              var target = row && row.inputs[Number(input.dataset.slot)];
+              return target && target.value === input.value.trim();
+            });
+          }
+
+          function commit() {
+            var rows = mapRows();
+            tableInputs().forEach(function (input) {
+              var row = rows[Number(input.dataset.row)];
+              var target = row && row.inputs[Number(input.dataset.slot)];
+              if (target) target.value = input.value.trim();
+            });
+            syncing = true;
+            applyMapBtn.click();
+            syncing = false;
+            var err = errorBox && !errorBox.hidden ? errorBox.textContent : "";
+            if (err) {
+              pendingInvalid = true;
+              setStatus(err, "error");
+            } else {
+              pendingInvalid = false;
+              setStatus("Mapa atualizado.", "ok");
+            }
+          }
+
+          function onEdit() {
+            var problems = validate();
+            if (problems.length) {
+              pendingInvalid = true;
+              setStatus(problems.slice(0, 4).join(" ") + (problems.length > 4 ? " E mais " + (problems.length - 4) + "." : ""), "error");
+              return;
+            }
+            if (sameAsMap()) {
+              pendingInvalid = false;
+              setStatus("", "");
+              return;
+            }
+            commit();
+          }
+
+          function refresh() {
+            if (syncing) return;
+            var rows = mapRows();
+            var active = document.activeElement;
+            var focusKey = active && body.contains(active) ? { row: active.dataset.row, slot: active.dataset.slot, start: active.selectionStart, end: active.selectionEnd } : null;
+            var keepEdits = pendingInvalid && body.querySelectorAll("tr").length === rows.length;
+            var previous = keepEdits ? tableInputs().map(function (input) { return input.value; }) : null;
+            body.replaceChildren();
+            rows.forEach(function (item, rowIndex) {
+              var tr = document.createElement("tr");
+              var th = document.createElement("th");
+              th.scope = "row";
+              th.textContent = label(item.symbol);
+              tr.append(th);
+              item.inputs.forEach(function (source, slot) {
+                var td = document.createElement("td");
+                var input = document.createElement("input");
+                input.type = "text";
+                input.spellcheck = false;
+                input.autocomplete = "off";
+                input.autocapitalize = "off";
+                input.dataset.row = String(rowIndex);
+                input.dataset.slot = String(slot);
+                input.dataset.symbol = item.symbol;
+                var index = rowIndex * 3 + slot;
+                input.value = previous && previous[index] !== undefined ? previous[index] : (source ? source.value : "");
+                input.setAttribute("aria-label", "Par " + (slot + 1) + " de " + label(item.symbol));
+                input.addEventListener("input", onEdit);
+                td.append(input);
+                tr.append(td);
+              });
+              body.append(tr);
+            });
+            wrap.hidden = rows.length === 0;
+            empty.hidden = rows.length > 0;
+            if (rows.length === 0) { pendingInvalid = false; setStatus("", ""); }
+            if (keepEdits) validate();
+            if (focusKey) {
+              var again = body.querySelector('input[data-row="' + focusKey.row + '"][data-slot="' + focusKey.slot + '"]');
+              if (again) {
+                again.focus();
+                try { again.setSelectionRange(focusKey.start, focusKey.end); } catch (e) {}
+              }
+            }
+          }
+
+          new MutationObserver(function () {
+            snapshotAllowed();
+            if (!pendingInvalid) refresh();
+            else refresh();
+          }).observe(mapBody, { childList: true });
+          mapBody.addEventListener("input", function () {
+            if (!pendingInvalid) refresh();
+          });
+          snapshotAllowed();
+          refresh();
+        })();
+      </script>
+
+      <style>
+        #trabalho .text-columns { display: grid; gap: 1rem; align-items: start; }
+        #trabalho .text-col { min-width: 0; }
+        #trabalho .text-col > h3 { margin: 0 0 .6rem; font-size: 1.05rem; }
+        @media (min-width: 960px) {
+          .layout { grid-template-columns: minmax(0, 1fr); }
+          #trabalho .modes { display: none; }
+          #trabalho .text-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+          #trabalho #panel-encrypt[hidden], #trabalho #panel-decrypt[hidden] { display: block !important; }
+        }
+        @media (max-width: 959px) {
+          #trabalho .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          #trabalho .text-col > h3 { display: none; }
+        }
+      </style>
+      <script>
+        (function () {
+          var section = document.getElementById("trabalho");
+          var enc = document.getElementById("panel-encrypt");
+          var dec = document.getElementById("panel-decrypt");
+          var tabEnc = document.getElementById("tab-encrypt");
+          var tabDec = document.getElementById("tab-decrypt");
+          var modes = section && section.querySelector(".modes");
+          if (!section || !enc || !dec || !tabEnc || !tabDec || !modes) return;
+
+          var columns = document.createElement("div");
+          columns.className = "text-columns";
+          var colEnc = document.createElement("div");
+          colEnc.className = "text-col";
+          var colDec = document.createElement("div");
+          colDec.className = "text-col";
+          function heading(text) { var h = document.createElement("h3"); h.textContent = text; return h; }
+          modes.parentNode.insertBefore(columns, modes.nextSibling);
+          colEnc.append(heading("Criptografar"), enc);
+          colDec.append(heading("Descriptografar"), dec);
+          columns.append(colEnc, colDec);
+
+          var desktop = window.matchMedia("(min-width: 960px)");
+          var mobileChoice = dec.hidden === false && enc.hidden ? "decrypt" : "encrypt";
+          var applying = false;
+
+          function setHidden(el, value) { if (el.hidden !== value) el.hidden = value; }
+          function setSelected(el, value) { if (el.getAttribute("aria-selected") !== value) el.setAttribute("aria-selected", value); }
+
+          function apply() {
+            if (applying) return;
+            applying = true;
+            if (desktop.matches) {
+              setHidden(enc, false);
+              setHidden(dec, false);
+            } else {
+              mobileChoice = dec.hidden ? "encrypt" : "decrypt";
+              setHidden(enc, mobileChoice !== "encrypt");
+              setHidden(dec, mobileChoice !== "decrypt");
+              setSelected(tabEnc, mobileChoice === "encrypt" ? "true" : "false");
+              setSelected(tabDec, mobileChoice === "decrypt" ? "true" : "false");
+            }
+            applying = false;
+          }
+
+          tabEnc.addEventListener("click", function () { mobileChoice = "encrypt"; apply(); });
+          tabDec.addEventListener("click", function () { mobileChoice = "decrypt"; apply(); });
+          new MutationObserver(apply).observe(section, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+          desktop.addEventListener("change", apply);
+          apply();
+        })();
+      </script>
+
+      <footer class="footnote">
+        <p>
+          O texto publicado é só a cifra de pares, de propósito: com texto longo dá para estudar frequências e tentar quebrar a chave. Três opções por símbolo atrapalham, não impedem. AES-GCM fica nos bastidores, para embrulhar o arquivo da chave ou o cofre.
+        </p>
+        <p>
+          Quem tem o mapa lê o texto e pode repassar a chave. A página pode ir num iframe; o módulo <code>src/crypto</code> não depende da tela.
+        </p>
+      </footer>
+    </main>
+    <noscript>
+      <p class="noscript">Esta ferramenta precisa de JavaScript e de Web Crypto no navegador.</p>
+    </noscript>
+      <script src="./assets/index-BP2cnt0n.js"></script>
   </body>
 </html>
