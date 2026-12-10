@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#efe6d6" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="description"
+      content="Cifra de pares: cada letra vira um de três pares sorteados. Publique o texto e venda a chave. Tudo no navegador."
+    />
+    <title>Projeto Benigma — Cifra de pares | intimorato.dev</title>
+    <link rel="stylesheet" href="../../site.css" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <nav class="site-nav" aria-label="Principal"><ul><li><a class="brand" href="../../index.html">intimorato.dev</a></li><li><a href="../../index.html">Início</a></li><li><a href="../index.html">Projetos</a></li><li><a href="index.html" aria-current="page">Projeto Benigma</a></li></ul></nav>
+        <a class="skip" href="#chave">Ir para a chave</a>
+    <main class="shell">
+      <header class="masthead">
+        <p class="eyebrow">Projeto Benigma · Criptografador de texto</p>
+        <div class="title-row">
+          <svg class="mark" viewBox="0 0 48 48" aria-hidden="true">
+            <rect x="4" y="8" width="16" height="32" rx="3" />
+            <rect x="26" y="8" width="16" height="32" rx="3" />
+          </svg>
+          <h1>Cifra de pares</h1>
+        </div>
+        <p class="lede">
+          Cada símbolo da sua chave tem três pares. Na hora de cifrar, um dos três é sorteado.
+          Você publica os pares e vende o mapa. Quem compra, abre. Nada disso sai do navegador.
+        </p>
+        <ol class="steps">
+          <li>Monte a chave</li>
+          <li>Cifre em pares</li>
+          <li>Publique o texto e venda o mapa</li>
+        </ol>
+      </header>
+
+      <p id="feedback" class="feedback" role="status"></p>
+      <p id="error" class="error" role="alert" hidden></p>
+
+      <div class="layout">
+        <section class="card" id="chave" aria-labelledby="chave-title">
+          <div class="card-head">
+            <h2 id="chave-title">Chave</h2>
+            <p class="hint">O mapa de pares é o que se vende. O nome tem de 2 a 15 caracteres.</p>
+          </div>
+
+          <p id="vault-banner" class="banner" hidden>Há um cofre neste navegador.</p>
+
+          <label for="key-select">Chave ativa</label>
+          <div class="row">
+            <select id="key-select">
+              <option value="">Nenhuma chave ainda</option>
+            </select>
+            <button type="button" class="secondary" id="delete-key" disabled>Apagar</button>
+          </div>
+
+          <label for="key-name">Nome</label>
+          <input id="key-name" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="ex.: ensaio-01" />
+          <p id="name-hint" class="hint">0 caracteres — use de 2 a 15.</p>
+
+          <label for="alphabet">Alfabeto do texto</label>
+          <div class="chips" id="alphabet-presets"></div>
+          <textarea id="alphabet" rows="4" spellcheck="false" autocapitalize="off" aria-describedby="alphabet-hint"></textarea>
+          <p id="alphabet-hint" class="hint">
+            Cada caractere visível vira um símbolo. Acento, espaço e emoji contam como um. Maiúscula e minúscula são diferentes.
+          </p>
+          <button type="button" class="secondary" id="include-from-text">Incluir o que estiver no texto</button>
+
+          <label for="pair-chars">Conjunto que forma os pares</label>
+          <div class="chips" id="pair-presets"></div>
+          <input id="pair-chars" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="capacity" />
+          <p id="capacity" class="hint"></p>
+
+          <label for="unknown-mode">Caractere fora do alfabeto</label>
+          <select id="unknown-mode">
+            <option value="reject">Rejeitar</option>
+            <option value="passthrough">Deixar passar</option>
+          </select>
+          <p class="hint">
+            Rejeitar é o caminho do desafio: o texto só usa o alfabeto. Deixar passar copia o símbolo, desde que ele não seja um caractere de par e não grude neles. Espaço e quebra de linha sempre precisam estar no alfabeto.
+          </p>
+
+          <div class="row">
+            <button type="button" class="primary" id="generate-key">Gerar chave</button>
+            <button type="button" class="secondary" id="rename-key" disabled>Renomear</button>
+          </div>
+          <p class="hint">Se o nome já existir, gerar substitui o mapa dessa chave.</p>
+
+          <div class="row">
+            <button type="button" class="secondary" id="copy-json" disabled>Copiar JSON</button>
+            <button type="button" class="secondary" id="download-json" disabled>Baixar chave</button>
+          </div>
+
+          <details>
+            <summary>Importar chave</summary>
+            <label for="import-file">Arquivo</label>
+            <input id="import-file" type="file" accept="application/json,.json,.txt,text/plain" />
+            <label for="import-text">Ou cole o JSON, ou o arquivo que começa com bdx1</label>
+            <textarea id="import-text" rows="4" spellcheck="false" autocapitalize="off" placeholder="Cole aqui"></textarea>
+            <label for="import-pass">Senha AES, se o arquivo estiver protegido</label>
+            <div class="row">
+              <input id="import-pass" type="password" autocomplete="current-password" spellcheck="false" />
+              <button type="button" class="secondary" id="toggle-import-pass" aria-pressed="false">Mostrar</button>
+            </div>
+            <button type="button" class="secondary" id="import-btn">Importar</button>
+          </details>
+
+          <details>
+            <summary>Proteger o arquivo da chave com AES</summary>
+            <p class="hint">
+              A senha AES só embrulha o mapa, para guardar ou enviar. O texto publicado continua sendo os pares — de propósito, para um desafio público poder tentar quebrar.
+            </p>
+            <label for="aes-pass">Senha AES</label>
+            <div class="row">
+              <input id="aes-pass" type="password" autocomplete="new-password" spellcheck="false" />
+              <button type="button" class="secondary" id="toggle-aes-pass" aria-pressed="false">Mostrar</button>
+            </div>
+            <button type="button" class="secondary" id="protect-key" disabled>Gerar arquivo protegido</button>
+            <label for="aes-output">Arquivo protegido</label>
+            <textarea id="aes-output" rows="3" readonly spellcheck="false" placeholder="Isto não é o texto do desafio."></textarea>
+            <div class="row">
+              <button type="button" class="secondary" id="copy-aes" disabled>Copiar arquivo AES</button>
+              <button type="button" class="secondary" id="download-aes" disabled>Baixar arquivo AES</button>
+            </div>
+          </details>
+
+          <details id="vault-box">
+            <summary>Cofre neste navegador</summary>
+            <p class="hint">
+              As chaves ficam cifradas com AES no armazenamento local. Sem a senha, o cofre não abre. Ele não publica texto.
+            </p>
+            <label for="vault-pass">Senha do cofre</label>
+            <div class="row">
+              <input id="vault-pass" type="password" autocomplete="new-password" spellcheck="false" />
+              <button type="button" class="secondary" id="toggle-vault-pass" aria-pressed="false">Mostrar</button>
+            </div>
+            <div class="row">
+              <button type="button" class="secondary" id="vault-save">Guardar</button>
+              <button type="button" class="secondary" id="vault-open">Abrir</button>
+              <button type="button" class="secondary" id="vault-clear">Apagar cofre</button>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="trabalho" aria-labelledby="trabalho-title">
+          <div class="card-head">
+            <h2 id="trabalho-title">Texto</h2>
+            <p class="hint">Usando a chave <strong id="active-name">nenhuma</strong>.</p>
+          </div>
+
+          <div class="modes" role="tablist" aria-label="Operação">
+            <button type="button" id="tab-encrypt" role="tab" aria-selected="true" aria-controls="panel-encrypt">Criptografar</button>
+            <button type="button" id="tab-decrypt" role="tab" aria-selected="false" aria-controls="panel-decrypt" tabindex="-1">Descriptografar</button>
+            <button type="button" id="tab-challenge" role="tab" aria-selected="false" aria-controls="panel-challenge" tabindex="-1">Desafio</button>
+          </div>
+
+          <div id="panel-encrypt" role="tabpanel" aria-labelledby="tab-encrypt">
+            <label for="plain-text">Texto</label>
+            <textarea id="plain-text" rows="6" placeholder="Cole o texto que vai ser publicado cifrado."></textarea>
+            <button type="button" class="primary" id="encrypt-btn">Criptografar</button>
+            <label for="cipher-preview">Texto cifrado</label>
+            <pre id="cipher-preview" class="preview is-empty">O texto em pares aparece aqui.</pre>
+            <p class="hint">Os espaços só separam os pares para leitura. O que se publica é a cifra de pares — não é AES e não é base64.</p>
+            <div class="row">
+              <button type="button" class="secondary" id="copy-cipher" disabled>Copiar texto cifrado</button>
+              <button type="button" class="secondary" id="open-challenge" disabled>Levar ao desafio</button>
+            </div>
+          </div>
+
+          <div id="panel-decrypt" role="tabpanel" aria-labelledby="tab-decrypt" hidden>
+            <label for="cipher-input">Texto cifrado</label>
+            <textarea id="cipher-input" rows="6" spellcheck="false" autocapitalize="off" placeholder="Cole os pares. Espaços e quebras de linha de formatação são ignorados."></textarea>
+            <button type="button" class="primary" id="decrypt-btn">Descriptografar</button>
+            <label for="plain-preview">Texto aberto</label>
+            <textarea id="plain-preview" rows="6" readonly placeholder="O texto aberto aparece aqui."></textarea>
+            <button type="button" class="secondary" id="copy-plain" disabled>Copiar texto</button>
+          </div>
+
+          <div id="panel-challenge" role="tabpanel" aria-labelledby="tab-challenge" hidden>
+            <p class="hint">
+              O desafio leva o nome da chave e os pares. O mapa não entra. É isto que um desafio público mostra — e o que dá para tentar quebrar. Para isso, use o modo rejeitar.
+            </p>
+            <label for="challenge-cipher">Texto cifrado do desafio</label>
+            <textarea id="challenge-cipher" rows="5" spellcheck="false" autocapitalize="off" placeholder="Cifre um texto ou cole os pares."></textarea>
+            <pre id="challenge-preview" class="preview is-empty">O anúncio do desafio aparece aqui.</pre>
+            <div class="row">
+              <button type="button" class="secondary" id="copy-challenge" disabled>Copiar desafio</button>
+              <button type="button" class="secondary" id="download-challenge" disabled>Baixar JSON</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card" id="mapa" aria-labelledby="mapa-title">
+        <div class="card-head">
+          <h2 id="mapa-title">Mapa de pares</h2>
+          <p class="hint" id="map-count">Três pares por símbolo, sorteados na cifragem. Todos os pares da chave são únicos.</p>
+        </div>
+        <p id="map-empty">Gere ou importe uma chave para ver e editar os pares.</p>
+        <div id="map-tools" class="map-tools" hidden>
+          <label for="map-filter">Filtrar</label>
+          <input id="map-filter" type="search" placeholder="Símbolo ou par" autocomplete="off" spellcheck="false" />
+          <div class="row">
+            <label class="sr-only" for="add-symbol">Novo símbolo</label>
+            <input id="add-symbol" type="text" placeholder="Novo caractere" autocomplete="off" spellcheck="false" autocapitalize="off" />
+            <button type="button" class="secondary" id="add-symbol-btn">Adicionar</button>
+            <button type="button" class="secondary" id="apply-map">Aplicar edições</button>
+          </div>
+        </div>
+        <div id="map-wrap" class="table-wrap" hidden>
+          <table class="map-table">
+            <thead>
+              <tr>
+                <th scope="col">Símbolo</th>
+                <th scope="col">Par 1</th>
+                <th scope="col">Par 2</th>
+                <th scope="col">Par 3</th>
+                <th scope="col"><span class="sr-only">Ações</span></th>
+              </tr>
+            </thead>
+            <tbody id="map-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="footnote">
+        <p>
+          O texto publicado é só a cifra de pares, de propósito: com texto longo dá para estudar frequências e tentar quebrar a chave. Três opções por símbolo atrapalham, não impedem. AES-GCM fica nos bastidores, para embrulhar o arquivo da chave ou o cofre — nunca o desafio.
+        </p>
+        <p>
+          Quem tem o mapa lê o texto e pode repassar a chave. A página pode ir num iframe; o módulo <code>src/crypto</code> não depende da tela.
+        </p>
+      </footer>
+    </main>
+    <noscript>
+      <p class="noscript">Esta ferramenta precisa de JavaScript e de Web Crypto no navegador.</p>
+    </noscript>
+      <script src="./assets/index-Cighj4BT.js"></script>
+  </body>
+</html>
