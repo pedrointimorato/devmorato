@@ -16,8 +16,10 @@ import {
   startBorderNames,
 } from "./data.js";
 import {
+  absorbArmies,
   armiesIn,
   armyHp,
+  atWar,
   breakPact,
   controllerId,
   countryStrength,
@@ -45,6 +47,7 @@ import {
   sideOf,
   splitArmy,
   statusWith,
+  strikeNow,
   upcomingRound,
   recruit,
 } from "./logic.js";
@@ -57,7 +60,10 @@ const ui = {
   tab: "provincia",
   provinceId: null,
   armyId: null,
+  selectedIds: [],
   regimentId: null,
+  paper: false,
+  edition: null,
   pendingMove: null,
   split: {},
   flash: "",
@@ -82,6 +88,10 @@ export function mount(root) {
   app.addEventListener("keydown", onKey);
   app.addEventListener("pointerover", onHover);
   app.addEventListener("pointerout", onHover);
+  app.addEventListener("pointerdown", onPointerDown);
+  app.addEventListener("pointermove", onPointerMove);
+  app.addEventListener("pointerup", onPointerUp);
+  app.addEventListener("pointercancel", onPointerCancel);
   render();
 }
 
@@ -92,6 +102,10 @@ export function debugState() {
 function render() {
   if (!state) {
     app.innerHTML = startScreen();
+    return;
+  }
+  if (ui.paper) {
+    app.innerHTML = gazetteScreen();
     return;
   }
   app.innerHTML = gameScreen();
@@ -147,6 +161,7 @@ function gameScreen() {
         <span>Mão de obra ${country.manpower}</span>
       </div>
       <div class="top-actions">
+        <button type="button" class="secondary" data-action="open-paper">A Gazeta</button>
         <button type="button" class="secondary" data-action="save">Salvar</button>
         <button type="button" class="secondary" data-action="load">Carregar</button>
         <button type="button" class="secondary" data-action="ask-new">Novo jogo</button>
@@ -158,10 +173,10 @@ function gameScreen() {
     <div class="layout">
       <section class="map-card">
         <div class="map-scroll">${mapSvg()}</div>
-        <p class="map-hint">No celular o mapa inteiro cabe na tela. Os exércitos também estão listados no painel.</p>
+        <p class="map-hint">Toque longo num exército e arraste. No mapa vazio, o toque longo abre a caixa de seleção.</p>
         <div class="map-foot">
           <span id="hover-name">${esc(hoverText())}</span>
-          <span class="muted">Amarelo: marcha · estrela: capital · listra: ocupação</span>
+          <span class="muted">Arraste no vazio para selecionar · arraste o exército para marchar · em cima do inimigo, combate na hora</span>
         </div>
         <ul class="legend">
           ${COUNTRY_ORDER.filter((id) => !state.countries[id].eliminated).map((id) => {
@@ -186,9 +201,13 @@ function gameScreen() {
       </aside>
     </div>
     <section class="chronicle" aria-live="polite">
-      <h2>Últimos fatos</h2>
+      <div class="row">
+        <h2>Últimos fatos</h2>
+        <button type="button" data-action="open-paper">Ler A Gazeta de Expansão</button>
+      </div>
       <ol>${state.log.slice(-6).reverse().map((line) => `<li>T${line.turn}. ${esc(line.text)}</li>`).join("") || "<li>Nada ainda.</li>"}</ol>
     </section>
+    <div id="drag-ghost" hidden></div>
     <div class="quickbar">
       <span>Ouro ${country.gold} · Mão ${country.manpower}</span>
       <button type="button" data-action="end" ${state.phase === "play" ? "" : "disabled"}>Encerrar turno</button>
@@ -231,7 +250,10 @@ function provinceSummary(pid) {
 }
 
 function mapSvg() {
-  const moves = selectedArmy() ? new Set(moveDestinations(state, selectedArmy())) : new Set();
+  const moves = new Set();
+  for (const army of selectedArmies()) {
+    for (const id of moveDestinations(state, army)) moves.add(id);
+  }
   const shapes = MAP_ORDER.map((id) => {
     const map = MAP[id];
     const p = state.provinces[id];
@@ -266,27 +288,24 @@ function mapSvg() {
       ${map.isCapital ? `<polygon class="cap-star" points="${star(map.cx, map.cy - 16, 8)}" fill="#fff8dc" stroke="#2a3144" stroke-width="1"/>` : ""}
     </g>`;
   }).join("");
-  const grouped = {};
-  for (const army of Object.values(state.armies)) {
-    const key = `${army.provinceId}:${army.owner}`;
-    if (!grouped[key]) grouped[key] = { pid: army.provinceId, owner: army.owner, n: 0, armyId: army.id };
-    grouped[key].n += regimentsOfArmy(state, army.id).length;
-    if (army.owner === state.playerId && army.role !== "guarnicao") grouped[key].armyId = army.id;
-  }
   const byProvince = {};
-  for (const group of Object.values(grouped)) (byProvince[group.pid] ||= []).push(group);
-  const markers = Object.values(byProvince).map((groups) => groups.map((group, slot) => {
-    const map = MAP[group.pid];
-    if (!map) return "";
-    const spread = groups.length > 1 ? (slot - (groups.length - 1) / 2) * 22 : 0;
-    const color = COUNTRIES[group.owner].color;
-    const mine = group.owner === state.playerId;
-    const name = mine ? "Suas tropas" : `Tropas de ${COUNTRIES[group.owner].name}`;
-    return `<g data-action="army" data-id="${group.armyId}" tabindex="0" role="button" aria-label="${esc(name)}, ${group.n}">
-      <circle cx="${(map.cx + spread).toFixed(1)}" cy="${(map.cy + 11).toFixed(1)}" r="12" fill="${mine ? "#f5f5f5" : "#1d1a16"}" stroke="${color}" stroke-width="3"/>
-      <text x="${(map.cx + spread).toFixed(1)}" y="${(map.cy + 15).toFixed(1)}" text-anchor="middle" font-size="11" font-family="Courier New, monospace" fill="${mine ? "#1d1a16" : "#f5f5f5"}">${group.n}</text>
-    </g>`;
-  }).join("")).join("");
+  for (const army of Object.values(state.armies)) (byProvince[army.provinceId] ||= []).push(army);
+  const markers = Object.values(byProvince).map((list) => {
+    list.sort((a, b) => a.name.localeCompare(b.name, "pt"));
+    return list.map((army, index) => {
+      const map = MAP[army.provinceId];
+      if (!map) return "";
+      const spot = tokenSpot(map.cx, map.cy, index, list.length);
+      const color = COUNTRIES[army.owner].color;
+      const mine = army.owner === state.playerId;
+      const picked = mine && ui.selectedIds.includes(army.id);
+      const n = regimentsOfArmy(state, army.id).length;
+      return `<g class="token${picked ? " token-selected" : ""}" data-army="${army.id}" data-owner="${army.owner}" data-province="${army.provinceId}" data-cx="${spot.x}" data-cy="${spot.y}" tabindex="0" role="button" aria-label="${esc(army.name)}, ${n} tropas">
+        <circle cx="${spot.x}" cy="${spot.y}" r="12" fill="${mine ? "#f5f5f5" : "#1d1a16"}" stroke="${color}" stroke-width="3"/>
+        <text x="${spot.x}" y="${spot.y + 4}" text-anchor="middle" font-size="11" font-family="Courier New, monospace" fill="${mine ? "#1d1a16" : "#f5f5f5"}">${n}</text>
+      </g>`;
+    }).join("");
+  }).join("");
   return `<svg class="map" viewBox="${VIEWBOX}" role="group" aria-label="Mapa de Expansão">
     <defs>
       <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
@@ -296,7 +315,17 @@ function mapSvg() {
     <text class="sea-label" x="18" y="22">Mar de Lume</text>
     ${shapes}
     ${markers}
+    <rect id="marquee" class="marquee" x="0" y="0" width="0" height="0" visibility="hidden"></rect>
   </svg>`;
+}
+
+function tokenSpot(cx, cy, index, total) {
+  if (total <= 1) return { x: cx.toFixed(1), y: (cy + 10).toFixed(1) };
+  const angle = -Math.PI / 2 + (index * 2 * Math.PI) / total;
+  return {
+    x: (cx + Math.cos(angle) * 15).toFixed(1),
+    y: (cy + 8 + Math.sin(angle) * 13).toFixed(1),
+  };
 }
 
 function star(cx, cy, r) {
@@ -314,6 +343,34 @@ function selectedArmy() {
   const army = state.armies[ui.armyId];
   if (!army || army.owner !== state.playerId) return null;
   return army;
+}
+
+function selectedArmies() {
+  ui.selectedIds = ui.selectedIds.filter((id) => state.armies[id] && state.armies[id].owner === state.playerId);
+  if (ui.armyId && !ui.selectedIds.includes(ui.armyId) && state.armies[ui.armyId]?.owner === state.playerId) {
+    ui.selectedIds = [ui.armyId, ...ui.selectedIds];
+  }
+  if (!ui.selectedIds.includes(ui.armyId)) ui.armyId = ui.selectedIds[0] || null;
+  return ui.selectedIds.map((id) => state.armies[id]);
+}
+
+function setSelection(ids) {
+  const clean = [];
+  for (const id of ids) {
+    if (!clean.includes(id) && state.armies[id] && state.armies[id].owner === state.playerId) clean.push(id);
+  }
+  ui.selectedIds = clean;
+  ui.armyId = clean[0] || null;
+}
+
+function toggleSelection(id) {
+  if (!state.armies[id] || state.armies[id].owner !== state.playerId) return;
+  if (ui.selectedIds.includes(id)) setSelection(ui.selectedIds.filter((item) => item !== id));
+  else setSelection([...ui.selectedIds, id]);
+}
+
+function provinceHostile(pid) {
+  return armiesIn(state, pid).some((army) => army.owner !== state.playerId && atWar(state, state.playerId, army.owner));
 }
 
 function provinceTab() {
@@ -341,6 +398,7 @@ function provinceTab() {
     <p class="muted">${esc(terrain.label)}. ${esc(terrain.note)} Renda ${map.tax} ouro e ${map.mp} mão de obra por turno se for sua.</p>
     <p>Controle: <strong>${esc(COUNTRIES[ctrl].name)}</strong>${mine ? "" : p.ownerId === state.playerId ? " · ocupada, renda reduzida para o ocupante" : ""}</p>
     ${battle ? battleBox(battle, round) : ""}
+    ${selectionOrders()}
     ${ui.pendingMove ? confirmMove() : ""}
     <h3>Exércitos nesta província</h3>
     ${armies.length ? armies.map((army) => armyCard(army, round)).join("") : `<p class="muted">Nenhuma tropa aqui.</p>`}
@@ -365,8 +423,7 @@ function overview() {
 function armyCard(army, round) {
   const regs = regimentsOfArmy(state, army.id);
   const mine = army.owner === state.playerId;
-  const selected = ui.armyId === army.id;
-  const moves = mine ? moveDestinations(state, army) : [];
+  const selected = mine && ui.selectedIds.includes(army.id);
   const retreats = mine ? retreatDestinations(state, army) : [];
   return `<article class="army ${selected ? "selected" : ""}">
     <div class="row">
@@ -382,7 +439,6 @@ function armyCard(army, round) {
       ${armiesIn(state, army.provinceId).filter((a) => a.owner === state.playerId).length > 1 ? `<button type="button" class="small secondary" data-action="merge" data-id="${army.id}">Unir todos aqui</button>` : ""}
     </div>` : ""}
     ${mine ? formationBoard(regs, round, true) : formationBoard(regs, round, false)}
-    ${mine && moves.length && selected ? `<div class="stack"><span>Marchar para:</span><div class="row">${moves.map((id) => `<button type="button" class="small" data-action="ask-move" data-id="${id}">${esc(MAP[id].name)}</button>`).join("")}</div></div>` : ""}
     ${mine && retreats.length ? `<div class="stack">
       <span>Recuar (custa vida: frente ${pct(RETREAT_PCT.frente)}, flanco ${pct(RETREAT_PCT.flancoE)}, retaguarda ${pct(RETREAT_PCT.retaguarda)}, reserva ${pct(RETREAT_PCT.reserva)}):</span>
       <div class="row">${retreats.map((id) => `<button type="button" class="small danger" data-action="retreat" data-id="${army.id}" data-dest="${id}">Recuar para ${esc(MAP[id].name)}</button>`).join("")}</div>
@@ -460,14 +516,37 @@ function battleBox(battle, round) {
   </article>`;
 }
 
-function confirmMove() {
-  const army = state.armies[ui.pendingMove.armyId];
-  const dest = MAP[ui.pendingMove.destId];
-  if (!army || !dest) return "";
+function selectionOrders() {
+  const group = selectedArmies();
+  if (!group.length) return "";
+  const names = group.map((army) => army.name).join(", ");
+  const dests = new Map();
+  for (const army of group) {
+    for (const id of moveDestinations(state, army)) dests.set(id, (dests.get(id) || 0) + 1);
+  }
+  const buttons = [...dests.entries()].map(([id, count]) => {
+    const verb = provinceHostile(id) ? "Combater em" : "Marchar para";
+    const extra = group.length > 1 ? ` (${count})` : "";
+    return `<button type="button" class="small${provinceHostile(id) ? " danger" : ""}" data-action="ask-move" data-id="${id}">${verb} ${esc(MAP[id].name)}${extra}</button>`;
+  }).join("");
   return `<article class="report">
-    <p>Marchar ${esc(army.name)} para ${esc(dest.name)}?</p>
+    <p><strong>Seleção:</strong> ${esc(names)}. Arraste no mapa ou use os botões. Soltar em cima de um exército inimigo trava a rodada na hora; o botão Combater espera o fim do turno.</p>
+    ${buttons ? `<div class="row">${buttons}</div>` : `<p class="muted">Nenhum destino livre neste turno.</p>`}
+    <button type="button" class="small secondary" data-action="clear-selection">Limpar seleção</button>
+  </article>`;
+}
+
+function confirmMove() {
+  const ids = ui.pendingMove.armyIds || (ui.pendingMove.armyId ? [ui.pendingMove.armyId] : []);
+  const armies = ids.map((id) => state.armies[id]).filter(Boolean);
+  const dest = MAP[ui.pendingMove.destId];
+  if (!armies.length || !dest) return "";
+  const combat = provinceHostile(dest.id);
+  const who = armies.map((army) => army.name).join(", ");
+  return `<article class="report">
+    <p>${combat ? "Combater" : "Marchar"} com ${esc(who)} em ${esc(dest.name)}? ${combat ? "A primeira rodada sai quando você encerrar o turno." : ""}</p>
     <div class="row">
-      <button type="button" data-action="confirm-move">Confirmar marcha</button>
+      <button type="button" class="${combat ? "danger" : ""}" data-action="confirm-move">${combat ? "Combater" : "Confirmar marcha"}</button>
       <button type="button" class="secondary" data-action="cancel-move">Cancelar</button>
     </div>
   </article>`;
@@ -583,6 +662,7 @@ function helpHtml() {
     <p>No seu turno você recruta, marcha, ajusta a formação e trata da diplomacia. Encerrar turno passa a vez: a IA age, uma rodada de cada batalha pronta é resolvida, e a renda entra. Cada província gera ouro e mão de obra. Província ocupada rende menos e o ouro vai para quem ocupa. A manutenção das tropas sai do ouro. Tributos baixos, moderados ou altos trocam ouro por mão de obra.</p>
     <h3>Exércitos</h3>
     <p>Não há generais. Infantaria, arqueiros, cavalaria e artilharia formam exércitos que andam para uma província adjacente por turno. Dá para dividir e para unir exércitos na mesma província. Sem guerra, o exército não entra em terra inimiga. Aliança deixa atravessar o aliado.</p>
+    <p>Arraste no mapa vazio para desenhar uma caixa e selecionar vários exércitos seus. Shift ou Ctrl e um clique acrescentam ou tiram um da seleção. As ordens valem para todos. Arraste um exército (ou o grupo) até a província: o contorno verde aceita, o vermelho recusa. O botão Combater continua aí e espera o fim do turno. Soltar exatamente em cima de um exército inimigo, em guerra, trava a primeira rodada na hora. Em cima de um exército seu, as tropas se unem. Em cima de um exército que não é inimigo, nada acontece. No celular, segure o exército um instante e então arraste.</p>
     <h3>Formação</h3>
     <ul>
       <li><strong>Linha de frente:</strong> infantaria rende aqui. Cavalaria na frente perde força.</li>
@@ -599,7 +679,59 @@ function helpHtml() {
     <h3>Diplomacia</h3>
     <p>Declare guerra, proponha paz, pacto de não agressão ou aliança. A IA aceita ou recusa conforme relação, força e placar. A aliança é defensiva. Depois da paz há trégua de cinco turnos.</p>
     <h3>Salvar</h3>
-    <p>Há um salvamento neste navegador. Salvar e Carregar usam esse espaço. A partida também é salva ao encerrar o turno.</p>`;
+    <p>Há um salvamento neste navegador. Salvar e Carregar usam esse espaço. A partida também é salva ao encerrar o turno.</p>
+    <h3>A Gazeta</h3>
+    <p>Últimos fatos abre A Gazeta de Expansão, uma folha por turno com as guerras, batalhas, conquistas, pazes e pactos. Voltar ao mapa fecha o jornal.</p>`;
+}
+
+const GAZETTE_MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+function editionDate(turn) {
+  const day = new Date(Date.UTC(1482, 2, turn));
+  return `${day.getUTCDate()} de ${GAZETTE_MONTHS[day.getUTCMonth()]} de ${day.getUTCFullYear()}`;
+}
+
+function classifyFact(text) {
+  const line = text.toLowerCase();
+  if (line.includes("capitul")) return { kicker: "Capitulação", rank: 1 };
+  if (line.includes("anex")) return { kicker: "Conquista", rank: 1 };
+  if (line.includes("declarou guerra") || line.includes("entrou na guerra")) return { kicker: "Guerra", rank: 2 };
+  if (line.includes("paz")) return { kicker: "Paz", rank: 2 };
+  if (line.includes("aliança") || line.includes("pacto")) return { kicker: "Diplomacia", rank: 3 };
+  if (line.includes("batalha") || line.includes("rodada") || line.includes("combate")) return { kicker: "Batalha", rank: 3 };
+  if (line.includes("ocup") || line.includes("libert")) return { kicker: "Ocupação", rank: 4 };
+  if (line.includes("recu") || line.includes("retirada") || line.includes("desengaj")) return { kicker: "Retirada", rank: 4 };
+  return null;
+}
+
+function gazetteScreen() {
+  const turns = [...new Set(state.log.map((line) => line.turn))].sort((a, b) => a - b);
+  const edition = turns.includes(ui.edition) ? ui.edition : turns[turns.length - 1] || state.turn;
+  const items = state.log.filter((line) => line.turn === edition);
+  const stories = items.map((line) => ({ ...line, ...(classifyFact(line.text) || { kicker: null, rank: 9 }) }));
+  const lead = stories.filter((item) => item.kicker).sort((a, b) => a.rank - b.rank);
+  const notes = stories.filter((item) => !item.kicker);
+  const storyHtml = lead.map((item, index) => `<article class="story${index === 0 ? " lead" : ""}">
+      <p class="kicker">${esc(item.kicker)}</p>
+      <h2>${esc(item.text)}</h2>
+      <p>Correspondência do turno ${item.turn}, registrada pelos escrivães de ${esc(COUNTRIES[state.playerId].name)}.</p>
+    </article>`).join("") || `<p class="story">Neste turno a gazeta não registrou guerra, batalha nem pacto.</p>`;
+  const noteHtml = notes.map((item) => `<li>${esc(item.text)}</li>`).join("");
+  return `<div class="gazette">
+    <button type="button" class="secondary gazette-back" data-action="close-paper">← Voltar ao mapa</button>
+    <article class="gazette-sheet">
+      <p class="gazette-place">Mar de Lume · Folha do continente</p>
+      <h1 class="masthead">A Gazeta de Expansão</h1>
+      <p class="gazette-motto">Tudo o que os exércitos fizeram, e o que as coroas ainda negam</p>
+      <div class="gazette-rule"></div>
+      <p class="gazette-dateline">Edição do turno ${edition} · ${esc(editionDate(edition))} · Um tostão</p>
+      <div class="gazette-rule thin"></div>
+      <nav class="editions" aria-label="Edições">${turns.map((turn) => `<button type="button" class="small ${turn === edition ? "" : "secondary"}" data-action="edition" data-id="${turn}">Turno ${turn}</button>`).join("")}</nav>
+      <div class="gazette-cols">${storyHtml}</div>
+      ${noteHtml ? `<h2 class="notes-title">Notas miúdas</h2><ul class="notes">${noteHtml}</ul>` : ""}
+      <p class="colophon">Impressa sem generais. Os fatos saem do relato da partida, turno por turno.</p>
+    </article>
+  </div>`;
 }
 
 function modalHtml() {
@@ -635,11 +767,326 @@ function modalHtml() {
   return "";
 }
 
+let gesture = null;
+let swallowUntil = 0;
+
+function onPointerDown(event) {
+  if (!state || ui.paper || event.button > 0) return;
+  const svg = event.target.closest?.("svg.map");
+  if (!svg || event.target.closest("button, a, input, select, label")) return;
+  const token = event.target.closest?.("[data-army]");
+  gesture = {
+    pointerId: event.pointerId,
+    svg,
+    sx: event.clientX,
+    sy: event.clientY,
+    lx: event.clientX,
+    ly: event.clientY,
+    armyId: token?.dataset.army || null,
+    provinceId: event.target.closest?.("[data-action='province']")?.dataset.id || null,
+    mode: null,
+    touch: event.pointerType === "touch",
+    toggle: event.shiftKey || event.ctrlKey || event.metaKey,
+    shift: event.shiftKey,
+    long: false,
+    timer: null,
+  };
+  if (gesture.touch) gesture.timer = setTimeout(armLongPress, 340);
+}
+
+function armLongPress() {
+  if (!gesture) return;
+  gesture.long = true;
+  gesture.mode = gesture.armyId ? "drag" : "marquee";
+  try { gesture.svg.setPointerCapture(gesture.pointerId); } catch { /* already released */ }
+  if (gesture.mode === "drag") showDrag(gesture.lx, gesture.ly);
+  else updateMarquee(gesture.lx, gesture.ly);
+}
+
+function onPointerMove(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  gesture.lx = event.clientX;
+  gesture.ly = event.clientY;
+  const dist = Math.hypot(event.clientX - gesture.sx, event.clientY - gesture.sy);
+  if (gesture.touch && !gesture.long) {
+    if (dist > 14) {
+      clearTimeout(gesture.timer);
+      gesture.mode = "scroll";
+    }
+    return;
+  }
+  if (!gesture.mode && dist > 6) {
+    gesture.mode = gesture.armyId ? "drag" : "marquee";
+    try { gesture.svg.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+  }
+  if (gesture.mode === "drag") showDrag(event.clientX, event.clientY);
+  if (gesture.mode === "marquee") updateMarquee(event.clientX, event.clientY);
+}
+
+function onPointerUp(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  clearTimeout(gesture.timer);
+  const current = gesture;
+  gesture = null;
+  swallowUntil = performance.now() + 400;
+  hideDragChrome();
+  if (current.mode === "scroll") return;
+  if (current.mode === "marquee") {
+    const start = svgPoint(current.svg, current.sx, current.sy);
+    const end = svgPoint(current.svg, event.clientX, event.clientY);
+    applyMarquee(start, end, current.shift || current.toggle);
+    return;
+  }
+  if (current.mode === "drag") {
+    finishDrop(classifyDrop(event.clientX, event.clientY, dragIds(current.armyId)), dragIds(current.armyId));
+    return;
+  }
+  if (current.armyId) {
+    const army = state.armies[current.armyId];
+    if (!army) return;
+    ui.provinceId = army.provinceId;
+    ui.tab = "provincia";
+    ui.pendingMove = null;
+    if (army.owner === state.playerId) {
+      if (current.toggle) toggleSelection(army.id);
+      else setSelection([army.id]);
+    } else {
+      ui.flash = `${army.name} de ${COUNTRIES[army.owner].name} está em ${MAP[army.provinceId].name}.`;
+    }
+    render();
+    return;
+  }
+  if (current.provinceId) clickProvince(current.provinceId);
+}
+
+function onPointerCancel(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  clearTimeout(gesture.timer);
+  gesture = null;
+  hideDragChrome();
+}
+
+function dragIds(originId) {
+  if (ui.selectedIds.includes(originId)) return selectedArmies().map((army) => army.id);
+  return state.armies[originId] ? [originId] : [];
+}
+
+function svgPoint(svg, clientX, clientY) {
+  const point = svg.createSVGPoint();
+  point.x = clientX;
+  point.y = clientY;
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return { x: 0, y: 0 };
+  const local = point.matrixTransform(matrix.inverse());
+  return { x: local.x, y: local.y };
+}
+
+function updateMarquee(clientX, clientY) {
+  const rect = document.getElementById("marquee");
+  if (!rect || !gesture) return;
+  const start = svgPoint(gesture.svg, gesture.sx, gesture.sy);
+  const end = svgPoint(gesture.svg, clientX, clientY);
+  const x = Math.min(start.x, end.x);
+  const y = Math.min(start.y, end.y);
+  rect.setAttribute("x", x.toFixed(1));
+  rect.setAttribute("y", y.toFixed(1));
+  rect.setAttribute("width", Math.abs(end.x - start.x).toFixed(1));
+  rect.setAttribute("height", Math.abs(end.y - start.y).toFixed(1));
+  rect.setAttribute("visibility", "visible");
+}
+
+function applyMarquee(start, end, additive) {
+  const minX = Math.min(start.x, end.x);
+  const maxX = Math.max(start.x, end.x);
+  const minY = Math.min(start.y, end.y);
+  const maxY = Math.max(start.y, end.y);
+  const hits = [];
+  document.querySelectorAll(".map [data-army]").forEach((node) => {
+    if (node.dataset.owner !== state.playerId) return;
+    const cx = Number(node.dataset.cx);
+    const cy = Number(node.dataset.cy);
+    if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY) hits.push(node.dataset.army);
+  });
+  if (additive) setSelection([...ui.selectedIds, ...hits]);
+  else setSelection(hits);
+  ui.flash = hits.length
+    ? `${ui.selectedIds.length} exército${ui.selectedIds.length > 1 ? "s" : ""} na seleção.`
+    : "Nenhum exército seu nessa área.";
+  ui.tab = "provincia";
+  render();
+}
+
+function showDrag(clientX, clientY) {
+  const ids = dragIds(gesture.armyId);
+  const ghost = document.getElementById("drag-ghost");
+  if (ghost) {
+    const label = ids.length > 1 ? `${ids.length} exércitos` : (state.armies[ids[0]]?.name || "Exército");
+    ghost.hidden = false;
+    ghost.textContent = label;
+    ghost.style.left = `${clientX + 14}px`;
+    ghost.style.top = `${clientY + 14}px`;
+  }
+  paintDrop(classifyDrop(clientX, clientY, ids));
+}
+
+function hideDragChrome() {
+  const ghost = document.getElementById("drag-ghost");
+  if (ghost) ghost.hidden = true;
+  const rect = document.getElementById("marquee");
+  if (rect) rect.setAttribute("visibility", "hidden");
+  document.querySelectorAll(".drop-paint").forEach((node) => node.classList.remove("drop-paint", "drop-ok", "drop-bad"));
+  document.querySelectorAll(".drop-token").forEach((node) => node.classList.remove("drop-token", "drop-combat", "drop-merge"));
+}
+
+function classifyDrop(clientX, clientY, draggingIds) {
+  const hit = hitAt(clientX, clientY);
+  const ids = draggingIds.filter((id) => state.armies[id]);
+  if (hit.armyId && ids.includes(hit.armyId) && ids.length > 1) {
+    const target = state.armies[hit.armyId];
+    return {
+      ok: true,
+      kind: "merge",
+      armyId: target.id,
+      provinceId: target.provinceId,
+      hint: `Unir a seleção em ${target.name}`,
+    };
+  }
+  if (hit.armyId && !ids.includes(hit.armyId)) {
+    const target = state.armies[hit.armyId];
+    if (!target) return { ok: false, hint: "Alvo inválido." };
+    if (target.owner === state.playerId) {
+      const can = ids.some((id) => state.armies[id].provinceId === target.provinceId || moveDestinations(state, state.armies[id]).includes(target.provinceId));
+      return {
+        ok: can,
+        kind: "merge",
+        armyId: target.id,
+        provinceId: target.provinceId,
+        hint: can ? `Unir em ${target.name}` : "Não dá para unir: esse exército está longe demais.",
+      };
+    }
+    if (atWar(state, state.playerId, target.owner)) {
+      const can = ids.some((id) => moveDestinations(state, state.armies[id]).includes(target.provinceId));
+      return {
+        ok: can,
+        kind: "combat",
+        armyId: target.id,
+        provinceId: target.provinceId,
+        hint: can ? `Combate imediato em ${MAP[target.provinceId].name}` : "Combate inválido: o exército não alcança esse inimigo.",
+      };
+    }
+    return {
+      ok: false,
+      kind: "peace",
+      armyId: target.id,
+      provinceId: target.provinceId,
+      hint: `${target.name} de ${COUNTRIES[target.owner].name} não é inimigo. Sem guerra, soltar em cima dele não inicia combate.`,
+    };
+  }
+  if (hit.provinceId) {
+    const can = ids.some((id) => moveDestinations(state, state.armies[id]).includes(hit.provinceId));
+    const hostile = provinceHostile(hit.provinceId);
+    return {
+      ok: can,
+      kind: "march",
+      provinceId: hit.provinceId,
+      hint: can
+        ? (hostile ? `Combater em ${MAP[hit.provinceId].name} ao encerrar o turno` : `Marchar para ${MAP[hit.provinceId].name}`)
+        : "Marcha inválida: só vale província adjacente, em terra sua, aliada ou inimiga em guerra.",
+    };
+  }
+  return { ok: false, kind: "none", hint: "Solte sobre uma província ou um exército." };
+}
+
+function hitAt(clientX, clientY) {
+  const stack = document.elementsFromPoint(clientX, clientY);
+  let armyId = null;
+  let provinceId = null;
+  for (const el of stack) {
+    const army = el.closest?.("[data-army]");
+    const province = el.closest?.("[data-action='province']");
+    if (!armyId && army) armyId = army.dataset.army;
+    if (!provinceId && province) provinceId = province.dataset.id;
+  }
+  return { armyId, provinceId };
+}
+
+function paintDrop(target) {
+  document.querySelectorAll(".drop-paint").forEach((node) => node.classList.remove("drop-paint", "drop-ok", "drop-bad"));
+  document.querySelectorAll(".drop-token").forEach((node) => node.classList.remove("drop-token", "drop-combat", "drop-merge"));
+  const label = document.getElementById("hover-name");
+  if (label && target?.hint) label.textContent = target.hint;
+  if (!target?.provinceId) return;
+  const shape = document.querySelector(`.map [data-action="province"][data-id="${target.provinceId}"] polygon`);
+  if (shape) shape.classList.add("drop-paint", target.ok ? "drop-ok" : "drop-bad");
+  if (target.armyId) {
+    const token = document.querySelector(`.map [data-army="${target.armyId}"]`);
+    if (token) token.classList.add("drop-token", target.kind === "combat" ? "drop-combat" : "drop-merge");
+  }
+}
+
+function orderMove(armyIds, destId, instant) {
+  const notes = [];
+  let moved = 0;
+  for (const id of armyIds) {
+    if (!state.armies[id]) continue;
+    const res = moveArmy(state, state.playerId, id, destId);
+    notes.push(res.msg);
+    if (res.ok) moved += 1;
+  }
+  if (instant && moved && state.battles[destId]) notes.push(strikeNow(state, destId).msg);
+  const alive = armyIds.filter((id) => state.armies[id]);
+  if (alive.length) setSelection(alive);
+  if (moved) ui.provinceId = destId;
+  return { ok: moved > 0, msg: notes.filter(Boolean).join(" ") };
+}
+
+function orderMerge(fromIds, intoId) {
+  const into = state.armies[intoId];
+  if (!into || into.owner !== state.playerId) return { ok: false, msg: "Não dá para unir com esse exército." };
+  const notes = [];
+  const arrived = [];
+  for (const id of fromIds) {
+    if (id === intoId || !state.armies[id]) continue;
+    if (state.armies[id].provinceId === into.provinceId) {
+      arrived.push(id);
+      continue;
+    }
+    const res = moveArmy(state, state.playerId, id, into.provinceId);
+    notes.push(res.msg);
+    if (res.ok && state.armies[id]) arrived.push(id);
+  }
+  if (!arrived.length) {
+    return { ok: false, msg: notes.join(" ") || "Para unir, os exércitos precisam estar juntos ou em províncias vizinhas." };
+  }
+  const merged = absorbArmies(state, state.playerId, intoId, arrived);
+  notes.push(merged.msg);
+  if (state.armies[intoId]) {
+    setSelection([intoId]);
+    ui.provinceId = state.armies[intoId].provinceId;
+  }
+  return { ok: merged.ok, msg: notes.filter(Boolean).join(" ") };
+}
+
+function finishDrop(drop, draggingIds) {
+  if (!drop.ok) {
+    ui.flash = drop.hint || "Movimento inválido.";
+    render();
+    return;
+  }
+  const res = drop.kind === "merge" ? orderMerge(draggingIds, drop.armyId) : orderMove(draggingIds, drop.provinceId, drop.kind === "combat");
+  ui.tab = "provincia";
+  ui.pendingMove = null;
+  if (res.ok) saveGame(false);
+  ui.flash = res.msg;
+  render();
+}
+
 function onClick(event) {
   const el = event.target.closest("[data-action]");
   if (!el || !app.contains(el)) return;
   const action = el.dataset.action;
   const id = el.dataset.id;
+  if ((action === "province" || action === "army") && performance.now() < swallowUntil) return;
   if (action === "toggle-split") {
     ui.split[id] = !ui.split[id];
     return;
@@ -658,16 +1105,46 @@ function onClick(event) {
   if (action === "select-army" || action === "goto-army") {
     const army = state.armies[id];
     if (!army) return;
-    ui.armyId = army.id;
     ui.provinceId = army.provinceId;
     ui.tab = "provincia";
     ui.pendingMove = null;
+    if (army.owner === state.playerId) {
+      if (event.shiftKey || event.ctrlKey || event.metaKey) toggleSelection(id);
+      else setSelection([id]);
+    }
     render();
     return;
   }
   if (action === "ask-move") {
-    if (!selectedArmy()) return;
-    ui.pendingMove = { armyId: selectedArmy().id, destId: id };
+    const group = selectedArmies().filter((army) => moveDestinations(state, army).includes(id));
+    if (!group.length) {
+      ui.flash = "Nenhum exército da seleção alcança esse destino.";
+      render();
+      return;
+    }
+    ui.pendingMove = { armyIds: group.map((army) => army.id), destId: id };
+    render();
+    return;
+  }
+  if (action === "clear-selection") {
+    setSelection([]);
+    ui.pendingMove = null;
+    render();
+    return;
+  }
+  if (action === "open-paper") {
+    ui.paper = true;
+    ui.edition = null;
+    render();
+    return;
+  }
+  if (action === "close-paper") {
+    ui.paper = false;
+    render();
+    return;
+  }
+  if (action === "edition") {
+    ui.edition = Number(id);
     render();
     return;
   }
@@ -741,6 +1218,13 @@ function onChange(event) {
 }
 
 function onKey(event) {
+  if (event.key === "Escape" && state) {
+    if (ui.paper) ui.paper = false;
+    else setSelection([]);
+    ui.pendingMove = null;
+    render();
+    return;
+  }
   if (event.key !== "Enter" && event.key !== " ") return;
   if (event.target.closest("select, input, textarea, a")) return;
   const el = event.target.closest("[data-action]");
@@ -758,10 +1242,9 @@ function onHover(event) {
 }
 
 function clickProvince(id) {
-  const army = selectedArmy();
-  if (army && moveDestinations(state, army).includes(id)) {
-    ui.pendingMove = { armyId: army.id, destId: id };
-    ui.provinceId = army.provinceId;
+  const group = selectedArmies().filter((army) => moveDestinations(state, army).includes(id));
+  if (group.length && ui.selectedIds.length) {
+    ui.pendingMove = { armyIds: group.map((army) => army.id), destId: id };
     ui.tab = "provincia";
     render();
     return;
@@ -769,8 +1252,8 @@ function clickProvince(id) {
   ui.provinceId = id;
   ui.pendingMove = null;
   ui.tab = "provincia";
-  const mine = armiesIn(state, id).filter((a) => a.owner === state.playerId);
-  if (!mine.some((a) => a.id === ui.armyId)) ui.armyId = mine[0] ? mine[0].id : null;
+  const mine = armiesIn(state, id).filter((army) => army.owner === state.playerId);
+  if (mine.length && !mine.some((army) => ui.selectedIds.includes(army.id))) setSelection(mine.map((army) => army.id));
   render();
 }
 
@@ -793,14 +1276,10 @@ function selectedArmyInProvince() {
 
 function confirmMoveAction() {
   if (!ui.pendingMove) return;
-  const { armyId, destId } = ui.pendingMove;
+  const { armyIds, destId } = ui.pendingMove;
   ui.pendingMove = null;
-  const res = moveArmy(state, state.playerId, armyId, destId);
-  if (res.ok) {
-    const army = state.armies[armyId];
-    if (army) ui.provinceId = army.provinceId;
-    saveGame(false);
-  }
+  const res = orderMove(armyIds || [], destId, false);
+  if (res.ok) saveGame(false);
   act(res);
 }
 
@@ -841,6 +1320,9 @@ function startGame(countryId) {
   ui.provinceId = capitalId(countryId);
   const field = armiesIn(state, ui.provinceId).find((a) => a.owner === countryId && a.role === "campo");
   ui.armyId = field ? field.id : null;
+  ui.selectedIds = field ? [field.id] : [];
+  ui.paper = false;
+  ui.edition = null;
   ui.regimentId = null;
   ui.pendingMove = null;
   ui.split = {};
@@ -888,6 +1370,9 @@ function loadGame(silentMissing) {
   ui.tab = "provincia";
   ui.provinceId = provincesOwned(state, state.playerId)[0] || MAP_ORDER[0];
   ui.armyId = null;
+  ui.selectedIds = [];
+  ui.paper = false;
+  ui.edition = null;
   ui.pendingMove = null;
   ui.split = {};
   ui.hideEnd = false;

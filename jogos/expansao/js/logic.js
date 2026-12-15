@@ -445,6 +445,26 @@ export function mergeArmies(state, countryId, intoArmyId) {
   return ok(msg);
 }
 
+/** Merge only the listed armies that already stand in the same province. */
+export function absorbArmies(state, countryId, intoId, fromIds) {
+  const into = state.armies[intoId];
+  if (!into || into.owner !== countryId) return fail("Exército inválido.");
+  let n = 0;
+  for (const id of fromIds) {
+    if (id === intoId) continue;
+    const army = state.armies[id];
+    if (!army || army.owner !== countryId || army.provinceId !== into.provinceId) continue;
+    for (const regiment of regimentsOfArmy(state, id)) regiment.armyId = into.id;
+    if (army.moved) into.moved = true;
+    delete state.armies[id];
+    n += 1;
+  }
+  if (!n) return fail("Não há tropas suas nessa província para unir.");
+  const msg = `Tropas reunidas em ${into.name}.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
 function removeArmy(state, armyId) {
   for (const [rid, r] of Object.entries(state.regiments)) {
     if (r.armyId === armyId) delete state.regiments[rid];
@@ -902,6 +922,15 @@ export function resolveBattleRound(state, pid) {
     return "defensor";
   }
   return "segue";
+}
+
+/** Resolve one round immediately and hold the next round for a later turn. */
+export function strikeNow(state, provinceId) {
+  const battle = state.battles[provinceId];
+  if (!battle) return fail("Não há quem combater.");
+  resolveBattleRound(state, provinceId);
+  if (state.battles[provinceId]) state.battles[provinceId].readyTurn = state.turn + 1;
+  return ok(`Combate imediato em ${MAP[provinceId].name}.`);
 }
 
 function targetFront(g) {
