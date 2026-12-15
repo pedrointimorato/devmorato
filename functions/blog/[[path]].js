@@ -12,6 +12,10 @@ export async function onRequest({ request }) {
   if (ip) headers.set("X-Blog-Client-IP", ip);
   const init = { method: request.method, headers, redirect: "manual" };
   if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
-  const resp = await fetch(UPSTREAM + url.pathname + url.search, init);
+  // Em GET/HEAD, um parâmetro aleatório evita o cache de subrequisições da Cloudflare,
+  // para que posts e imagens apagados sumam na hora. O navegador ainda faz cache normal.
+  const target = new URL(UPSTREAM + url.pathname + url.search);
+  if (request.method === "GET" || request.method === "HEAD") target.searchParams.set("_nc", crypto.randomUUID());
+  const resp = await fetch(target.toString(), init);
   return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
 }
