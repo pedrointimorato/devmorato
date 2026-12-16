@@ -85,6 +85,8 @@ const ui = {
   buildCity: null,
   buildCat: "economia",
   recruitQty: 1,
+  armyFilter: "",
+  raiseId: null,
   adminSort: "name",
   adminDir: 1,
   adminFilter: "",
@@ -214,6 +216,7 @@ function gameScreen() {
       <aside class="panel">
         <div class="tabs" role="tablist">
           ${tabButton("provincia", "Província")}
+          ${tabButton("exercito", "Exército", playerArmies().length)}
           ${tabButton("admin", "Administração")}
           ${tabButton("banco", "Banco")}
           ${tabButton("diplomacia", "Diplomacia", offers.length)}
@@ -221,6 +224,7 @@ function gameScreen() {
           ${tabButton("ajuda", "Como jogar")}
         </div>
         ${ui.tab === "provincia" ? provinceTab() : ""}
+        ${ui.tab === "exercito" ? armyTab() : ""}
         ${ui.tab === "admin" ? adminTab() : ""}
         ${ui.tab === "banco" ? bankTab() : ""}
         ${ui.tab === "diplomacia" ? diplomacyTab(offers) : ""}
@@ -481,6 +485,166 @@ function catalogBox(pid, city) {
   </div>`;
 }
 
+function playerArmies() {
+  return Object.values(state.armies)
+    .filter((army) => army.owner === state.playerId)
+    .sort((a, b) => {
+      const place = MAP[a.provinceId].name.localeCompare(MAP[b.provinceId].name, "pt");
+      if (place) return place;
+      if (a.role !== b.role) return a.role === "campo" ? -1 : 1;
+      return a.name.localeCompare(b.name, "pt");
+    });
+}
+
+function canRaise(pid) {
+  const province = state.provinces[pid];
+  return !!province && province.ownerId === state.playerId && !province.occupierId && !state.battles[pid];
+}
+
+function recruitReason(pid, type) {
+  const province = state.provinces[pid];
+  if (!province || province.ownerId !== state.playerId) return "Só é possível recrutar numa província sua.";
+  if (province.occupierId) return "A província está ocupada.";
+  if (state.battles[pid]) return "Não dá para recrutar no meio de uma batalha.";
+  const max = maxRecruit(state, state.playerId, pid, type);
+  const qty = qtyNow();
+  const cost = recruitCost(state, state.playerId, pid, type);
+  if (max < 1) return "Sem ouro ou mão de obra para uma unidade.";
+  if (qty > max) return `O máximo agora é ${max} (cada uma custa ${cost.gold} de ouro e ${cost.mp} de mão).`;
+  return "";
+}
+
+function moveBlockReason(army) {
+  if (army.moved) return `${army.name} já marchou neste turno.`;
+  const battle = state.battles[army.provinceId];
+  if (battle && sideOf(state, army.owner, battle)) return "No meio da batalha a saída é a retirada, com baixas.";
+  if (!moveDestinations(state, army).length) return "Nenhuma província adjacente aceita esta marcha.";
+  return "";
+}
+
+function splitReason(army) {
+  const regs = regimentsOfArmy(state, army.id);
+  if (regs.length < 2) return "Precisa de pelo menos duas tropas para dividir.";
+  const chosen = regs.filter((reg) => ui.split[reg.id]);
+  if (!chosen.length) return "Marque as tropas que vão para o destacamento.";
+  if (chosen.length >= regs.length) return "Deixe ao menos uma tropa no exército original.";
+  return "";
+}
+
+function armyTab() {
+  const armies = playerArmies();
+  const regs = armies.flatMap((army) => regimentsOfArmy(state, army.id));
+  const hp = regs.reduce((sum, reg) => sum + reg.hp, 0);
+  const query = ui.armyFilter.trim().toLowerCase();
+  const shown = query
+    ? armies.filter((army) => {
+      const regsHere = regimentsOfArmy(state, army.id);
+      const text = `${army.name} ${MAP[army.provinceId].name} ${composition(regsHere)} ${army.role}`.toLowerCase();
+      return text.includes(query);
+    })
+    : armies;
+  return `<section class="army-panel">
+    <h2>Exército</h2>
+    <p>${armies.length} exércitos · ${regs.length} tropas · vida ${hp}. Sem generais: a ordem vale para a tropa.</p>
+    <p class="muted">A quantidade abaixo vale para recrutar neste painel, na província e na Administração. Máx. usa o ouro, a mão de obra e o desconto das obras da província.</p>
+    ${qtyControls()}
+    <label class="muted">Filtrar <input data-change="army-filter" value="${esc(ui.armyFilter)}" placeholder="nome, província ou tropa"/></label>
+    <div class="army-list">
+      ${shown.map((army) => armyCommand(army)).join("") || `<p class="muted">Nenhum exército com esse filtro.</p>`}
+    </div>
+    ${raiseBox()}
+  </section>`;
+}
+
+function armyCommand(army) {
+  const regs = regimentsOfArmy(state, army.id);
+  const where = MAP[army.provinceId];
+  const battle = state.battles[army.provinceId];
+  const round = upcomingRound(battle);
+  const inBattle = !!(battle && sideOf(state, army.owner, battle));
+  const selected = ui.selectedIds.includes(army.id);
+  const others = armiesIn(state, army.provinceId).filter((item) => item.owner === state.playerId && item.id !== army.id);
+  const blockedMove = moveBlockReason(army);
+  const dests = blockedMove ? [] : moveDestinations(state, army);
+  const marches = dests.filter((id) => !provinceHostile(id));
+  const fights = dests.filter((id) => provinceHostile(id));
+  const retreats = retreatDestinations(state, army);
+  const marchButtons = blockedMove
+    ? gateButton("Marchar", "", blockedMove)
+    : marches.length
+      ? marches.map((id) => `<button type="button" class="small" data-action="army-ask-move" data-army="${army.id}" data-id="${id}">Marchar para ${esc(MAP[id].name)}</button>`).join("")
+      : gateButton("Marchar", "", "Não há marcha pacífica ao alcance.");
+  const fightButtons = blockedMove
+    ? gateButton("Combater", "", blockedMove)
+    : fights.length
+      ? fights.map((id) => `<button type="button" class="small danger" data-action="army-ask-move" data-army="${army.id}" data-id="${id}">Combater em ${esc(MAP[id].name)}</button>`).join("")
+      : gateButton("Combater", "", "Não há inimigo em guerra ao alcance.");
+  const retreatButtons = !inBattle
+    ? gateButton("Recuar", "", "Esse exército não está em batalha.")
+    : retreats.length
+      ? retreats.map((id) => `<button type="button" class="small danger" data-action="retreat" data-id="${army.id}" data-dest="${id}">Recuar para ${esc(MAP[id].name)}</button>`).join("")
+      : gateButton("Recuar", "", "Não há recuo seguro para uma província adjacente.");
+  const pending = ui.pendingMove && (ui.pendingMove.armyIds || []).includes(army.id) ? confirmMove() : "";
+  return `<article class="army-card${selected ? " selected" : ""}">
+    <div class="row">
+      <strong>${esc(army.name)}</strong>
+      <span class="tag">${esc(where.name)}</span>
+      ${army.role === "guarnicao" ? `<span class="tag">guarnição</span>` : `<span class="tag">campo</span>`}
+      ${army.moved ? `<span class="tag">já marchou</span>` : ""}
+      ${inBattle ? `<span class="tag">batalha · rodada ${round}</span>` : ""}
+    </div>
+    <p>${regs.length} tropas · vida ${armyHp(state, army)}. ${esc(composition(regs))}.</p>
+    ${inBattle ? `<p class="muted">Recuar custa vida: frente ${pct(RETREAT_PCT.frente)}, flanco ${pct(RETREAT_PCT.flancoE)}, retaguarda ${pct(RETREAT_PCT.retaguarda)}, reserva ${pct(RETREAT_PCT.reserva)}. A próxima rodada sai ao encerrar o turno.</p>` : ""}
+    <div class="army-actions">
+      <button type="button" class="small secondary" data-action="army-focus" data-id="${army.id}">Ver no mapa</button>
+      <button type="button" class="small secondary" data-action="army-select" data-id="${army.id}">${selected ? "Na seleção" : "Selecionar"}</button>
+      ${marchButtons}
+      ${fightButtons}
+      ${retreatButtons}
+      ${gateButton("Dividir seleção", `data-action="split" data-id="${army.id}"`, splitReason(army))}
+      ${gateButton("Unir todos aqui", `data-action="merge" data-id="${army.id}"`, others.length ? "" : "Não há outro exército seu aqui para unir.")}
+    </div>
+    ${pending}
+    ${armyRecruitRow(army)}
+    ${formationBoard(regs, round, true, false)}
+  </article>`;
+}
+
+function armyRecruitRow(army) {
+  const pid = army.provinceId;
+  if (!canRaise(pid)) {
+    const reason = recruitReason(pid, "infantaria") || "Não dá para recrutar aqui.";
+    return `<p>${gateButton("Recrutar", "", reason)}</p>`;
+  }
+  return `<div class="stack">
+    <span>Recrutar para ${esc(army.name)}</span>
+    ${troopRecruitButtons(pid, army.id)}
+  </div>`;
+}
+
+function troopRecruitButtons(pid, armyId) {
+  const qty = qtyNow();
+  return TROOP_ORDER.map((type) => {
+    const troop = TROOPS[type];
+    const cost = recruitCost(state, state.playerId, pid, type);
+    const max = maxRecruit(state, state.playerId, pid, type);
+    const use = Math.min(qty, Math.max(max, 0));
+    const armyAttr = armyId ? ` data-army="${armyId}"` : "";
+    return `<div class="army-actions">${gateButton(`${use}× ${troop.name} · ${cost.gold * use} ouro, ${cost.mp * use} mão`, `data-action="army-recruit" data-province="${pid}" data-id="${type}"${armyAttr}`, recruitReason(pid, type))}
+      <button type="button" class="small secondary" data-action="qty-max" data-province="${pid}" data-id="${type}">Máx. ${max}</button></div>`;
+  }).join("");
+}
+
+function raiseBox() {
+  const places = provincesOwned(state, state.playerId).filter((id) => canRaise(id));
+  if (!places.length) return `<h3>Levantar exército novo</h3><p class="muted">Nenhuma província sua está livre para recrutar.</p>`;
+  const pid = places.includes(ui.raiseId) ? ui.raiseId : (places.includes(ui.provinceId) ? ui.provinceId : places[0]);
+  return `<h3>Levantar exército novo</h3>
+    <p class="muted">Isto cria um exército de campo na província escolhida, em vez de reforçar um que já está lá.</p>
+    <div class="raise-places">${places.map((id) => `<button type="button" class="small ${id === pid ? "" : "secondary"}" data-action="army-home" data-id="${id}">${esc(MAP[id].name)}</button>`).join("")}</div>
+    <div class="stack">${troopRecruitButtons(pid, null)}</div>`;
+}
+
 function provinceTab() {
   const pid = ui.provinceId;
   if (!pid || !MAP[pid]) return overview() + armyList();
@@ -565,7 +729,7 @@ function composition(regs) {
   return Object.entries(counts).map(([type, n]) => `${n}× ${TROOPS[type].name}`).join(", ") || "sem tropas";
 }
 
-function formationBoard(regs, round, interactive) {
+function formationBoard(regs, round, interactive, tips = true) {
   const zones = ["retaguarda", "flancoE", "frente", "flancoD", "reserva", "guarnicao"];
   const by = Object.fromEntries(zones.map((z) => [z, []]));
   for (const r of regs) (by[r.position] || by.frente).push(r);
@@ -583,13 +747,13 @@ function formationBoard(regs, round, interactive) {
     <div class="zone-row">${zone("flancoE")}${zone("frente")}${zone("flancoD")}</div>
     ${zone("reserva")}
     ${zone("guarnicao")}
-    ${interactive ? `<ul class="muted">
+    ${interactive && tips ? `<ul class="muted">
       <li>Cavalaria no flanco causa mais dano e envolve a frente se o flanco oposto estiver vazio.</li>
       <li>Arqueiros e artilharia na retaguarda atiram protegidos enquanto houver linha, flanco ou guarnição.</li>
       <li>A reserva fica de fora nas rodadas 1 e 2 e entra na 3ª.</li>
       <li>Guarnição, na defesa, reduz o dano de todo o seu lado.</li>
-    </ul>
-    <div class="stack">${regs.map((r) => `<div class="reg-line">
+    </ul>` : ""}
+    ${interactive ? `<div class="stack">${regs.map((r) => `<div class="reg-line">
       <label><input type="checkbox" data-action="toggle-split" data-id="${r.id}" ${ui.split[r.id] ? "checked" : ""}/> dividir</label>
       <span>${esc(TROOPS[r.type].name)} ${r.hp}/${r.maxHp}
         <select data-change="position" data-id="${r.id}" aria-label="Posição de ${esc(TROOPS[r.type].name)}">
@@ -1017,6 +1181,7 @@ function helpHtml() {
     <p>As ofertas são ${LOAN_RULES.offers.map((offer) => `${offer.name.toLowerCase()} (${offer.share}× a renda de ouro do turno, já com os tributos e antes da manutenção, ${Math.round(offer.rate * 100)}%, ${offer.turns} turnos)`).join("; ")}. O valor entra na hora. A parcela sai do tesouro no fim do turno, antes da renda nova. Dá para quitar antes. No máximo ${LOAN_RULES.maxLoans} empréstimos ao mesmo tempo. Cada um dos três primeiros atrasos soma ${Math.round(LOAN_RULES.latePenalty * 100)}% à dívida. O primeiro também encarece o próximo empréstimo em ${Math.round(LOAN_RULES.badCreditRate * 100)} pontos de juros. O segundo corta o crédito. O terceiro reduz renda e mão de obra pela metade por ${LOAN_RULES.incomeMalusTurns} turnos. O quarto penhora o ouro e segura a renda daquele turno. Vários empréstimos atrasados no mesmo turno contam como um atraso só. Quitar todos os empréstimos melhora o crédito um degrau.</p>
     <h3>Exércitos</h3>
     <p>Não há generais. Infantaria, arqueiros, cavalaria e artilharia formam exércitos que andam para uma província adjacente por turno. Dá para dividir e para unir exércitos na mesma província. Sem guerra, o exército não entra em terra inimiga. Aliança deixa atravessar o aliado.</p>
+    <p>A aba Exército reúne os seus exércitos. Cada cartão mostra o lugar, o tamanho, a composição e a formação. Dali dá para recrutar com a quantidade, marchar, combater, recuar, dividir e unir. Se a ação não cabe, o botão fica inativo e o motivo aparece ao pousar o ponteiro. O combate por esse botão espera o fim do turno, como o da província. O mapa segue igual: o clique seleciona a província, e a marcha continua nos botões ou no arraste.</p>
     <p>Arraste no mapa vazio para desenhar uma caixa e selecionar vários exércitos seus. Shift ou Ctrl e um clique acrescentam ou tiram um da seleção. As ordens valem para todos. Arraste um exército (ou o grupo) até a província: o contorno verde aceita, o vermelho recusa. O botão Combater continua aí e espera o fim do turno. Soltar exatamente em cima de um exército inimigo, em guerra, trava a primeira rodada na hora. Em cima de um exército seu, as tropas se unem. Em cima de um exército que não é inimigo, nada acontece. No celular, segure o exército um instante e então arraste.</p>
     <h3>Formação</h3>
     <ul>
@@ -1459,6 +1624,7 @@ function onClick(event) {
   if ((action === "province" || action === "army") && performance.now() < swallowUntil) return;
   if (action === "toggle-split") {
     ui.split[id] = !ui.split[id];
+    render();
     return;
   }
   if (action === "pick") return startGame(id);
@@ -1574,6 +1740,48 @@ function onClick(event) {
   if (action === "fiscal") return act(setFiscal(state, state.playerId, id));
   if (action === "split") return doSplit(id);
   if (action === "merge") return act(mergeArmies(state, state.playerId, id));
+  if (action === "army-select") {
+    const army = state.armies[id];
+    if (!army || army.owner !== state.playerId) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey) toggleSelection(id);
+    else setSelection([id]);
+    ui.provinceId = army.provinceId;
+    render();
+    centerProvince(army.provinceId);
+    return;
+  }
+  if (action === "army-focus") {
+    const army = state.armies[id];
+    if (!army) return;
+    ui.provinceId = army.provinceId;
+    render();
+    centerProvince(army.provinceId);
+    return;
+  }
+  if (action === "army-ask-move") {
+    const army = state.armies[el.dataset.army];
+    if (!army || !moveDestinations(state, army).includes(id)) {
+      ui.flash = "Esse exército não alcança esse destino.";
+      render();
+      return;
+    }
+    setSelection([army.id]);
+    ui.provinceId = army.provinceId;
+    ui.pendingMove = { armyIds: [army.id], destId: id };
+    render();
+    return;
+  }
+  if (action === "army-recruit") {
+    const armyId = el.dataset.army || null;
+    return act(recruit(state, state.playerId, el.dataset.province, id, armyId, qtyNow()));
+  }
+  if (action === "army-home") {
+    ui.raiseId = id;
+    ui.provinceId = id;
+    render();
+    centerProvince(id);
+    return;
+  }
   if (action === "retreat") return act(retreatArmy(state, state.playerId, id, el.dataset.dest));
   if (action === "assign") return assign(el.dataset.pos);
   if (action === "pick-reg") {
@@ -1636,6 +1844,17 @@ function onInput(event) {
     render();
     const input = document.querySelector(".qty input[type='number']");
     if (input) input.focus();
+    return;
+  }
+  if (event.target.dataset.change === "army-filter") {
+    ui.armyFilter = event.target.value;
+    const pos = event.target.selectionStart;
+    render();
+    const input = document.querySelector("[data-change='army-filter']");
+    if (input) {
+      input.focus();
+      input.setSelectionRange(pos, pos);
+    }
     return;
   }
   if (event.target.dataset.change !== "admin-filter") return;
