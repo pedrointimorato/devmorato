@@ -153,6 +153,20 @@ export const BUILDING_CATEGORIES = {
 
 export const CATEGORY_ORDER = ["economia", "militar"];
 
+/** Banco Mundial. Amount is this share of one turn of gross gold (after tax policy, before upkeep). */
+export const LOAN_RULES = {
+  maxLoans: 2,
+  latePenalty: 0.15,
+  badCreditRate: 0.05,
+  incomeMalusTurns: 4,
+  incomeMalusFactor: 0.5,
+  offers: [
+    { id: "curto", name: "Curto", turns: 4, rate: 0.08, share: 1, note: "Pequeno, barato e breve." },
+    { id: "medio", name: "Médio", turns: 8, rate: 0.15, share: 2, note: "O dobro da renda de um turno, prazo médio." },
+    { id: "longo", name: "Longo", turns: 12, rate: 0.25, share: 3, note: "Grande, caro e longo." },
+  ],
+};
+
 const EVERY_CITY = ["federal", "provincial", "founded"];
 
 export const BUILDINGS = {

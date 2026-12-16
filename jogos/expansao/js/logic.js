@@ -12,6 +12,7 @@ import {
   BUILDINGS,
   CITY_RULES,
   COUNTRIES,
+  LOAN_RULES,
   COUNTRY_ORDER,
   FEDERAL_CITY_NAME,
   FISCAL,
@@ -59,6 +60,9 @@ export function createInitialState(playerId) {
       truceUntil: {},
       eliminated: false,
       armySeq: 1,
+      loans: [],
+      credit: 0,
+      incomeMalus: 0,
     };
   }
   for (const [a, b, rel] of START_RELATIONS) {
@@ -195,8 +199,135 @@ export function migrateSave(data) {
     }
   }
   data.seq.city = maxCity;
+  for (const country of Object.values(data.countries)) {
+    if (!Array.isArray(country.loans)) country.loans = [];
+    if (typeof country.credit !== "number") country.credit = 0;
+    if (typeof country.incomeMalus !== "number") country.incomeMalus = 0;
+  }
   data.version = SAVE_VERSION;
   return data;
+}
+
+export function loanCapacity(state, countryId) {
+  const gross = production(state, countryId).gold;
+  return Math.max(40, gross);
+}
+
+export function loanQuote(state, countryId, offerId) {
+  const offer = LOAN_RULES.offers.find((item) => item.id === offerId);
+  if (!offer) return null;
+  const credit = state.countries[countryId]?.credit || 0;
+  const rate = offer.rate + (credit >= 1 ? LOAN_RULES.badCreditRate : 0);
+  const amount = Math.max(20, Math.round(loanCapacity(state, countryId) * offer.share));
+  const interest = Math.round(amount * rate);
+  const total = amount + interest;
+  const installment = Math.ceil(total / offer.turns);
+  return { ...offer, rate, amount, interest, total, installment };
+}
+
+export function takeLoan(state, countryId, offerId) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  const country = state.countries[countryId];
+  if (!country || country.eliminated) return fail("Esse país não existe mais.");
+  if ((country.credit || 0) >= 2) return fail("O Banco Mundial recusou: o crédito está cortado.");
+  if ((country.loans || []).length >= LOAN_RULES.maxLoans) return fail(`Já há ${LOAN_RULES.maxLoans} empréstimos em aberto.`);
+  const quote = loanQuote(state, countryId, offerId);
+  if (!quote) return fail("Oferta desconhecida.");
+  country.gold += quote.amount;
+  country.loans.push({
+    id: `l${state.seq.offer++}`,
+    offerId,
+    name: quote.name,
+    amount: quote.amount,
+    total: quote.total,
+    installment: quote.installment,
+    remainingDue: quote.total,
+    remainingTurns: quote.turns,
+    strikes: 0,
+  });
+  const msg = `${COUNTRIES[countryId].name} tomou o empréstimo ${quote.name} de ${quote.amount} no Banco Mundial. Parcela de ${quote.installment} por ${quote.turns} turnos, total ${quote.total}.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function repayLoan(state, countryId, loanId) {
+  const country = state.countries[countryId];
+  const loan = country?.loans?.find((item) => item.id === loanId);
+  if (!loan) return fail("Empréstimo não encontrado.");
+  if (country.gold < loan.remainingDue) return fail(`Faltam ${loan.remainingDue - country.gold} de ouro para quitar.`);
+  country.gold -= loan.remainingDue;
+  country.loans = country.loans.filter((item) => item.id !== loanId);
+  if (!country.loans.length) country.credit = Math.max(0, (country.credit || 0) - 1);
+  const msg = `${COUNTRIES[countryId].name} quitou o empréstimo ${loan.name} antes do prazo.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+function serviceLoans(state) {
+  for (const cid of COUNTRY_ORDER) {
+    const country = state.countries[cid];
+    if (!country || country.eliminated || !country.loans?.length) continue;
+    const missed = [];
+    for (const loan of [...country.loans]) {
+      const due = Math.min(loan.installment, loan.remainingDue);
+      if (due <= 0) continue;
+      if (country.gold >= due) {
+        country.gold -= due;
+        loan.remainingDue -= due;
+        loan.remainingTurns -= 1;
+        if (loan.remainingDue <= 0 || loan.remainingTurns <= 0) {
+          if (loan.remainingDue > 0 && country.gold >= loan.remainingDue) {
+            country.gold -= loan.remainingDue;
+            loan.remainingDue = 0;
+          }
+          if (loan.remainingDue <= 0) {
+            country.loans = country.loans.filter((item) => item.id !== loan.id);
+            pushLog(state, `${COUNTRIES[cid].name} pagou a última parcela e encerrou o empréstimo ${loan.name}.`);
+            if (!country.loans.length) country.credit = Math.max(0, (country.credit || 0) - 1);
+          }
+        }
+      } else missed.push(loan);
+    }
+    if (missed.length) missLoans(state, cid, missed);
+  }
+}
+
+function missLoans(state, cid, missed) {
+  const country = state.countries[cid];
+  const name = COUNTRIES[cid].name;
+  country.credit = Math.min(4, (country.credit || 0) + 1);
+  let penalty = 0;
+  for (const loan of missed) {
+    loan.strikes = (loan.strikes || 0) + 1;
+    if (country.credit <= 3) {
+      const extra = Math.max(1, Math.round(loan.remainingDue * LOAN_RULES.latePenalty));
+      loan.remainingDue += extra;
+      penalty += extra;
+    }
+  }
+  if (country.credit === 1) {
+    pushLog(state, `${name} não pagou a parcela do Banco Mundial. A dívida ganhou ${penalty} de acréscimo.`);
+  } else if (country.credit === 2) {
+    pushLog(state, `${name} perdeu o crédito no Banco Mundial e não pode tomar outro empréstimo.`);
+  } else if (country.credit === 3) {
+    country.incomeMalus = Math.max(country.incomeMalus || 0, LOAN_RULES.incomeMalusTurns);
+    pushLog(state, `${name} sofre intervenção do Banco Mundial: renda e mão de obra caem pela metade por ${LOAN_RULES.incomeMalusTurns} turnos.`);
+  } else {
+    const seized = country.gold;
+    let pot = seized;
+    country.gold = 0;
+    country.seizeGold = true;
+    for (const loan of missed) {
+      const share = Math.min(loan.remainingDue, pot);
+      pot -= share;
+      loan.remainingDue -= share;
+      if (loan.remainingDue <= 0) {
+        country.loans = country.loans.filter((item) => item.id !== loan.id);
+        pushLog(state, `${name} quitou o empréstimo ${loan.name} com a penhora.`);
+      }
+    }
+    pushLog(state, `O Banco Mundial penhorou ${seized} de ouro de ${name} e segurou a renda deste turno.`);
+  }
 }
 
 function cityById(state, pid, cityId) {
@@ -409,6 +540,29 @@ export function provincesOwned(state, cid) {
   return MAP_ORDER.filter((id) => state.provinces[id].ownerId === cid);
 }
 
+export function provinceYield(state, countryId, pid) {
+  if (controllerId(state, pid) !== countryId) return { gold: 0, mp: 0, upkeep: 0 };
+  const owned = state.provinces[pid].ownerId === countryId && !state.provinces[pid].occupierId;
+  let gold = MAP[pid].tax * (owned ? 1 : 0.7);
+  let mp = MAP[pid].mp * (owned ? 1 : 0.45);
+  let upkeep = 0;
+  for (const city of state.provinces[pid].cities || []) {
+    if (city.kind === "founded") {
+      gold += CITY_RULES.foundedGold;
+      mp += CITY_RULES.foundedMp;
+    }
+    for (const slot of city.slots || []) {
+      if (!slot || slot.remaining > 0) continue;
+      const building = BUILDINGS[slot.buildingId];
+      if (!building) continue;
+      gold += building.goldPerTurn;
+      mp += building.mpPerTurn;
+      upkeep += building.upkeep;
+    }
+  }
+  return { gold, mp, upkeep };
+}
+
 export function production(state, countryId) {
   const c = state.countries[countryId];
   const fiscal = FISCAL[c.fiscal] || FISCAL.media;
@@ -417,26 +571,17 @@ export function production(state, countryId) {
   let upkeep = 0;
   for (const id of MAP_ORDER) {
     if (controllerId(state, id) !== countryId) continue;
-    const owned = state.provinces[id].ownerId === countryId && !state.provinces[id].occupierId;
-    gold += MAP[id].tax * (owned ? 1 : 0.7);
-    mp += MAP[id].mp * (owned ? 1 : 0.45);
-    for (const city of state.provinces[id].cities || []) {
-      if (city.kind === "founded") {
-        gold += CITY_RULES.foundedGold;
-        mp += CITY_RULES.foundedMp;
-      }
-      for (const slot of city.slots || []) {
-        if (!slot || slot.remaining > 0) continue;
-        const building = BUILDINGS[slot.buildingId];
-        if (!building) continue;
-        gold += building.goldPerTurn;
-        mp += building.mpPerTurn;
-        upkeep += building.upkeep;
-      }
-    }
+    const part = provinceYield(state, countryId, id);
+    gold += part.gold;
+    mp += part.mp;
+    upkeep += part.upkeep;
   }
   gold *= fiscal.gold;
   mp *= fiscal.mp;
+  if ((c.incomeMalus || 0) > 0) {
+    gold = Math.round(gold * LOAN_RULES.incomeMalusFactor);
+    mp = Math.round(mp * LOAN_RULES.incomeMalusFactor);
+  }
   for (const r of Object.values(state.regiments)) {
     const army = state.armies[r.armyId];
     if (army && army.owner === countryId) upkeep += TROOPS[r.type].upkeep;
@@ -450,8 +595,14 @@ function applyEconomy(state) {
     const c = state.countries[cid];
     if (c.eliminated) continue;
     const eco = production(state, cid);
-    report[cid] = eco;
-    c.gold = Math.max(0, c.gold + eco.netGold);
+    if (c.seizeGold) {
+      c.seizeGold = false;
+      c.gold = 0;
+      report[cid] = { ...eco, gold: 0, netGold: 0, seized: true };
+    } else {
+      report[cid] = eco;
+      c.gold = Math.max(0, c.gold + eco.netGold);
+    }
     c.manpower = clamp(c.manpower + eco.mp, 0, MANPOWER_CAP);
   }
   return report;
@@ -581,15 +732,29 @@ export function setFiscal(state, countryId, level) {
   return ok(`Política fiscal: ${FISCAL[level].label}.`);
 }
 
-export function recruit(state, countryId, provinceId, type, armyId) {
+export function maxRecruit(state, countryId, provinceId, type) {
+  const country = state.countries[countryId];
+  const cost = recruitCost(state, countryId, provinceId, type);
+  if (!country || !TROOPS[type]) return 0;
+  const byGold = cost.gold > 0 ? Math.floor(country.gold / cost.gold) : 99;
+  const byMp = cost.mp > 0 ? Math.floor(country.manpower / cost.mp) : 99;
+  return Math.max(0, Math.min(byGold, byMp, 40));
+}
+
+export function recruit(state, countryId, provinceId, type, armyId, count = 1) {
   if (state.phase !== "play") return fail("A partida já acabou.");
   const troop = TROOPS[type];
   if (!troop) return fail("Tipo de tropa desconhecido.");
   const country = state.countries[countryId];
   if (country.eliminated) return fail("Esse país não existe mais.");
+  const qty = Math.max(1, Math.floor(Number(count) || 1));
+  const cap = maxRecruit(state, countryId, provinceId, type);
+  if (qty > cap) return fail(`Dá para recrutar no máximo ${cap} ${troop.name}.`);
   const cost = recruitCost(state, countryId, provinceId, type);
-  if (country.gold < cost.gold) return fail(`Ouro insuficiente para ${troop.name} (custa ${cost.gold}).`);
-  if (country.manpower < cost.mp) return fail(`Mão de obra insuficiente para ${troop.name} (custa ${cost.mp}).`);
+  const totalGold = cost.gold * qty;
+  const totalMp = cost.mp * qty;
+  if (country.gold < totalGold) return fail(`Ouro insuficiente para ${qty} ${troop.name} (custa ${totalGold}).`);
+  if (country.manpower < totalMp) return fail(`Mão de obra insuficiente para ${qty} ${troop.name} (custa ${totalMp}).`);
   const p = state.provinces[provinceId];
   if (!p || p.ownerId !== countryId || p.occupierId) {
     return fail("Só é possível recrutar numa província sua, sem ocupação inimiga.");
@@ -598,11 +763,11 @@ export function recruit(state, countryId, provinceId, type, armyId) {
   let army = armyId ? state.armies[armyId] : null;
   if (army && (army.owner !== countryId || army.provinceId !== provinceId)) return fail("Escolha um exército desta província.");
   if (!army) army = createArmy(state, countryId, provinceId, "campo", null);
-  country.gold -= cost.gold;
-  country.manpower -= cost.mp;
+  country.gold -= totalGold;
+  country.manpower -= totalMp;
   const pos = defaultPosition(state, type, army);
-  addRegiment(state, army, type, pos);
-  const msg = `${troop.name} entrou para ${army.name} em ${MAP[provinceId].name} (${POSITIONS[pos].label}).`;
+  for (let i = 0; i < qty; i += 1) addRegiment(state, army, type, pos);
+  const msg = `${qty}× ${troop.name} entrou para ${army.name} em ${MAP[provinceId].name} (${POSITIONS[pos].label}).`;
   if (countryId === state.playerId) pushLog(state, msg);
   return ok(msg);
 }
@@ -1536,6 +1701,14 @@ function aiDevelop(state, cid) {
   }
 }
 
+function aiBorrow(state, cid) {
+  const country = state.countries[cid];
+  if ((country.credit || 0) >= 2 || (country.loans || []).length >= 1) return;
+  if (country.gold >= 80 && !country.wars.length) return;
+  const offer = country.wars.length && country.gold < 50 ? "medio" : "curto";
+  if (country.gold < 70) takeLoan(state, cid, offer);
+}
+
 function aiRecruit(state, cid) {
   const c = state.countries[cid];
   let made = 0;
@@ -1735,6 +1908,7 @@ function aiAct(state, cid) {
   aiRetreat(state, cid);
   aiMerge(state, cid);
   aiRecruit(state, cid);
+  aiBorrow(state, cid);
   aiMoves(state, cid);
 }
 
@@ -1754,14 +1928,23 @@ export function endTurn(state) {
   state.turn += 1;
   for (const army of Object.values(state.armies)) army.moved = false;
   tickConstruction(state);
+  for (const cid of COUNTRY_ORDER) {
+    const country = state.countries[cid];
+    if (country && country.incomeMalus > 0) country.incomeMalus -= 1;
+  }
+  serviceLoans(state);
   const eco = applyEconomy(state);
   healArmies(state);
   driftRelations(state);
   state.offers = state.offers.filter((o) => o.expireTurn >= state.turn && !state.countries[o.from].eliminated && !state.countries[o.to].eliminated);
   eliminateLandless(state);
   const mine = eco[state.playerId];
+  const player = state.countries[state.playerId];
+  const due = (player?.loans || []).reduce((sum, loan) => sum + Math.min(loan.installment, loan.remainingDue), 0);
+  const malus = player?.incomeMalus > 0 ? " Renda reduzida pelo Banco Mundial." : "";
+  const parcela = due ? ` Próxima parcela do Banco Mundial: ${due}.` : "";
   const msg = mine
-    ? `Turno ${state.turn}. Renda ${mine.gold} de ouro, manutenção ${mine.upkeep}, mão de obra +${mine.mp}.`
+    ? `Turno ${state.turn}. Renda ${mine.gold} de ouro, manutenção ${mine.upkeep}, mão de obra +${mine.mp}.${parcela}${malus}`
     : `Turno ${state.turn}.`;
   if (state.phase === "play") pushLog(state, msg);
   return ok(msg);

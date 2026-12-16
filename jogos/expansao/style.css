@@ -363,6 +363,18 @@ p { margin: 0.35rem 0; }
 .battle-stroke { animation: pulse 1.1s ease-in-out infinite; }
 
 .map { touch-action: pan-y; user-select: none; }
+.map polygon { pointer-events: fill; }
+.admin-scroll { overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; min-width: 720px; font-size: 0.86rem; }
+.admin-table th, .admin-table td { border-bottom: 1px solid var(--ink); padding: 0.35rem; text-align: left; vertical-align: top; }
+.admin-table tr.current { background: #d9e8f8; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; min-width: 12rem; }
+.admin-actions .small, .admin-table th .small { min-height: 36px; }
+.tip { display: inline-block; cursor: help; }
+.admin label input, .qty input[type="number"] { font-family: inherit; min-height: 40px; border: 2px solid var(--ink); border-radius: 8px; padding: 0.2rem 0.4rem; }
+.qty { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin: 0.4rem 0; }
+.qty input[type="number"] { width: 4.5rem; }
+.qty input[type="range"] { flex: 1; min-width: 8rem; }
 .token { cursor: grab; touch-action: none; }
 .token text, .cap-star, .city-mark, .city-count { pointer-events: none; }
 .cities { display: grid; gap: 0.45rem; margin: 0.6rem 0; }
