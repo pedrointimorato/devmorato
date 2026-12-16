@@ -74,6 +74,7 @@ const SAVE_KEY = "expansao-v1";
 
 let app = null;
 let state = null;
+const undoStack = [];
 const ui = {
   tab: "provincia",
   provinceId: null,
@@ -190,6 +191,7 @@ function gameScreen() {
         <button type="button" class="secondary" data-action="save">Salvar</button>
         <button type="button" class="secondary" data-action="load">Carregar</button>
         <button type="button" class="secondary" data-action="ask-new">Novo jogo</button>
+        ${undoButton()}
         <button type="button" class="end-turn" data-action="end" ${state.phase === "play" ? "" : "disabled"}>Encerrar turno</button>
       </div>
     </header>
@@ -239,6 +241,7 @@ function gameScreen() {
     <div id="drag-ghost" hidden></div>
     <div class="quickbar">
       <span>Ouro ${country.gold} · Mão ${country.manpower}</span>
+      ${undoButton()}
       <button type="button" data-action="end" ${state.phase === "play" ? "" : "disabled"}>Encerrar turno</button>
     </div>
     ${modalHtml()}
@@ -1013,6 +1016,7 @@ function helpHtml() {
     <h3>Turnos e economia</h3>
     <p>No seu turno você recruta, marcha, ajusta a formação e trata da diplomacia. Encerrar turno passa a vez: a IA age, uma rodada de cada batalha pronta é resolvida, e a renda entra. Cada província gera ouro e mão de obra. Província ocupada rende menos e o ouro vai para quem ocupa. A manutenção das tropas sai do ouro. Tributos baixos, moderados ou altos trocam ouro por mão de obra.</p>
     <p>O recrutamento pede uma quantidade. Menos, mais, o número ou a barra, e o botão Máx. enche até o que o ouro e a mão de obra permitem, já com o desconto de Oficina, Quartel, Estábulos e Arsenal. O total aparece no botão.</p>
+    <p>Desfazer fica no topo, e também na barra de baixo no celular, enquanto houver ação sua neste turno. Cada toque volta uma ação inteira: marcha, combate imediato, retirada, recrutamento, formação, dividir, unir, construir, demolir, fundar, tributos, guerra, paz, pacto, empréstimo e quitação. A Gazeta, o ouro, a mão de obra e o resto da partida voltam juntos. Encerrar turno apaga essa lista. O que a IA faz não entra nela.</p>
     <h3>Banco Mundial</h3>
     <p>As ofertas são ${LOAN_RULES.offers.map((offer) => `${offer.name.toLowerCase()} (${offer.share}× a renda de ouro do turno, já com os tributos e antes da manutenção, ${Math.round(offer.rate * 100)}%, ${offer.turns} turnos)`).join("; ")}. O valor entra na hora. A parcela sai do tesouro no fim do turno, antes da renda nova. Dá para quitar antes. No máximo ${LOAN_RULES.maxLoans} empréstimos ao mesmo tempo. Cada um dos três primeiros atrasos soma ${Math.round(LOAN_RULES.latePenalty * 100)}% à dívida. O primeiro também encarece o próximo empréstimo em ${Math.round(LOAN_RULES.badCreditRate * 100)} pontos de juros. O segundo corta o crédito. O terceiro reduz renda e mão de obra pela metade por ${LOAN_RULES.incomeMalusTurns} turnos. O quarto penhora o ouro e segura a renda daquele turno. Vários empréstimos atrasados no mesmo turno contam como um atraso só. Quitar todos os empréstimos melhora o crédito um degrau.</p>
     <h3>Exércitos</h3>
@@ -1443,12 +1447,9 @@ function finishDrop(drop, draggingIds) {
     render();
     return;
   }
-  const res = drop.kind === "merge" ? orderMerge(draggingIds, drop.armyId) : orderMove(draggingIds, drop.provinceId, drop.kind === "combat");
   ui.tab = "provincia";
   ui.pendingMove = null;
-  if (res.ok) saveGame(false);
-  ui.flash = res.msg;
-  render();
+  play(() => (drop.kind === "merge" ? orderMerge(draggingIds, drop.armyId) : orderMove(draggingIds, drop.provinceId, drop.kind === "combat")), true);
 }
 
 function onClick(event) {
@@ -1509,9 +1510,9 @@ function onClick(event) {
   if (action === "admin-recruit") {
     ui.provinceId = el.dataset.province;
     const field = armiesIn(state, ui.provinceId).find((army) => army.owner === state.playerId && army.role === "campo");
-    return act(recruit(state, state.playerId, ui.provinceId, id, field ? field.id : null, qtyNow()));
+    return play(() => recruit(state, state.playerId, ui.provinceId, id, field ? field.id : null, qtyNow()));
   }
-  if (action === "found") return act(foundCity(state, state.playerId, id));
+  if (action === "found") return play(() => foundCity(state, state.playerId, id));
   if (action === "open-catalog") {
     ui.buildCity = id;
     ui.buildCat = "economia";
@@ -1528,8 +1529,8 @@ function onClick(event) {
     render();
     return;
   }
-  if (action === "build") return act(startBuilding(state, state.playerId, el.dataset.province, id, el.dataset.building));
-  if (action === "demolish") return act(demolishBuilding(state, state.playerId, el.dataset.province, id, Number(el.dataset.slot)));
+  if (action === "build") return play(() => startBuilding(state, state.playerId, el.dataset.province, id, el.dataset.building));
+  if (action === "demolish") return play(() => demolishBuilding(state, state.playerId, el.dataset.province, id, Number(el.dataset.slot)));
   if (action === "clear-selection") {
     setSelection([]);
     ui.pendingMove = null;
@@ -1558,7 +1559,7 @@ function onClick(event) {
     render();
     return;
   }
-  if (action === "recruit") return act(recruit(state, state.playerId, ui.provinceId, id, selectedArmyInProvince(), qtyNow()));
+  if (action === "recruit") return play(() => recruit(state, state.playerId, ui.provinceId, id, selectedArmyInProvince(), qtyNow()));
   if (action === "qty") {
     ui.recruitQty = Math.max(1, qtyNow() + Number(id));
     render();
@@ -1569,12 +1570,13 @@ function onClick(event) {
     render();
     return;
   }
-  if (action === "loan") return act(takeLoan(state, state.playerId, id), true);
-  if (action === "repay") return act(repayLoan(state, state.playerId, id), true);
-  if (action === "fiscal") return act(setFiscal(state, state.playerId, id));
+  if (action === "loan") return play(() => takeLoan(state, state.playerId, id), true);
+  if (action === "repay") return play(() => repayLoan(state, state.playerId, id), true);
+  if (action === "fiscal") return play(() => setFiscal(state, state.playerId, id));
   if (action === "split") return doSplit(id);
-  if (action === "merge") return act(mergeArmies(state, state.playerId, id));
-  if (action === "retreat") return act(retreatArmy(state, state.playerId, id, el.dataset.dest));
+  if (action === "merge") return play(() => mergeArmies(state, state.playerId, id));
+  if (action === "retreat") return play(() => retreatArmy(state, state.playerId, id, el.dataset.dest));
+  if (action === "undo") return undoLast();
   if (action === "assign") return assign(el.dataset.pos);
   if (action === "pick-reg") {
     ui.regimentId = id;
@@ -1582,12 +1584,12 @@ function onClick(event) {
     render();
     return;
   }
-  if (action === "war") return act(declareWar(state, state.playerId, id), true);
-  if (action === "peace") return act(propose(state, state.playerId, id, el.dataset.kind), true);
-  if (action === "pact") return act(propose(state, state.playerId, id, el.dataset.kind));
-  if (action === "break") return act(breakPact(state, state.playerId, id, el.dataset.kind));
-  if (action === "accept") return act(respondOffer(state, id, true), true);
-  if (action === "decline") return act(respondOffer(state, id, false));
+  if (action === "war") return play(() => declareWar(state, state.playerId, id), true);
+  if (action === "peace") return play(() => propose(state, state.playerId, id, el.dataset.kind), true);
+  if (action === "pact") return play(() => propose(state, state.playerId, id, el.dataset.kind));
+  if (action === "break") return play(() => breakPact(state, state.playerId, id, el.dataset.kind));
+  if (action === "accept") return play(() => respondOffer(state, id, true), true);
+  if (action === "decline") return play(() => respondOffer(state, id, false));
   if (action === "end") return finishTurn();
   if (action === "save") return saveGame(true);
   if (action === "load") return loadGame(false);
@@ -1597,6 +1599,7 @@ function onClick(event) {
     return;
   }
   if (action === "abandon") {
+    undoStack.length = 0;
     state = null;
     ui.confirmNew = false;
     ui.hideEnd = false;
@@ -1614,11 +1617,7 @@ function onClick(event) {
     render();
     return;
   }
-  if (action === "dismiss") {
-    dismissNotice(state);
-    render();
-    return;
-  }
+  if (action === "dismiss") return play(() => { dismissNotice(state); return okNotice(); });
   if (action === "focus-country") {
     ui.tab = "diplomacia";
     render();
@@ -1658,7 +1657,7 @@ function onChange(event) {
     return;
   }
   if (el.dataset.change === "position") {
-    act(setPosition(state, state.playerId, el.dataset.id, el.value));
+    play(() => setPosition(state, state.playerId, el.dataset.id, el.value));
   }
 }
 
@@ -1734,16 +1733,16 @@ function confirmMoveAction() {
   if (!ui.pendingMove) return;
   const { armyIds, destId } = ui.pendingMove;
   ui.pendingMove = null;
-  const res = orderMove(armyIds || [], destId, false);
-  if (res.ok) saveGame(false);
-  act(res);
+  play(() => orderMove(armyIds || [], destId, false), true);
 }
 
 function doSplit(armyId) {
   const ids = regimentsOfArmy(state, armyId).filter((r) => ui.split[r.id]).map((r) => r.id);
-  const res = splitArmy(state, state.playerId, armyId, ids);
-  if (res.ok) ui.split = {};
-  act(res);
+  play(() => {
+    const res = splitArmy(state, state.playerId, armyId, ids);
+    if (res.ok) ui.split = {};
+    return res;
+  });
 }
 
 function assign(pos) {
@@ -1752,15 +1751,59 @@ function assign(pos) {
     render();
     return;
   }
-  act(setPosition(state, state.playerId, ui.regimentId, pos));
+  play(() => setPosition(state, state.playerId, ui.regimentId, pos));
 }
 
 function finishTurn() {
+  if (state?.phase === "play") undoStack.length = 0;
   const res = endTurn(state);
   ui.pendingMove = null;
   ui.hideEnd = false;
   if (res.ok) saveGame(false);
   act(res);
+}
+
+function undoButton() {
+  if (!undoStack.length) return "";
+  const label = undoStack.length > 1 ? `Desfazer (${undoStack.length})` : "Desfazer";
+  return `<button type="button" class="secondary" data-action="undo" title="Volta a última ação deste turno">${label}</button>`;
+}
+
+function play(fn, important) {
+  if (!state) return;
+  const snap = JSON.parse(JSON.stringify(state));
+  let res;
+  try {
+    res = fn();
+  } catch {
+    state = snap;
+    return act({ ok: false, msg: "A ação não pôde ser feita." });
+  }
+  if (!res || !res.ok) {
+    state = snap;
+    return act(res || { ok: false, msg: "" });
+  }
+  undoStack.push(snap);
+  if (undoStack.length > 40) undoStack.shift();
+  return act(res, important);
+}
+
+function undoLast() {
+  const snap = undoStack.pop();
+  if (!snap) return;
+  state = snap;
+  ui.pendingMove = null;
+  ui.split = {};
+  ui.selectedIds = ui.selectedIds.filter((id) => state.armies[id]?.owner === state.playerId);
+  if (!state.armies[ui.armyId] || state.armies[ui.armyId].owner !== state.playerId) ui.armyId = ui.selectedIds[0] || null;
+  if (ui.regimentId && !state.regiments[ui.regimentId]) ui.regimentId = null;
+  ui.flash = undoStack.length ? `Ação desfeita. Ainda dá para desfazer ${undoStack.length}.` : "Ação desfeita.";
+  saveGame(false);
+  render();
+}
+
+function okNotice() {
+  return { ok: true, msg: "" };
 }
 
 function act(res, important) {
@@ -1771,6 +1814,7 @@ function act(res, important) {
 }
 
 function startGame(countryId) {
+  undoStack.length = 0;
   state = createInitialState(countryId);
   ui.tab = "provincia";
   ui.provinceId = capitalId(countryId);
@@ -1817,6 +1861,7 @@ function readSave() {
 
 function loadGame(silentMissing) {
   const data = readSave();
+  undoStack.length = 0;
   if (!data) {
     ui.flash = silentMissing ? "Não há partida salva." : "Não há partida salva neste navegador.";
     render();
