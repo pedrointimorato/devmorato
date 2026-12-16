@@ -205,6 +205,10 @@ export function migrateSave(data) {
     if (typeof country.incomeMalus !== "number") country.incomeMalus = 0;
   }
   data.version = SAVE_VERSION;
+  for (const cid of COUNTRY_ORDER) {
+    if (data.countries[cid]?.eliminated) severCountry(data, cid);
+  }
+  settleProvinces(data, { log: false });
   return data;
 }
 
@@ -487,8 +491,104 @@ function linkAdd(state, key, a, b) {
 
 function linkRemove(state, key, a, b) {
   if (!state.countries[a] || !state.countries[b]) return;
+  if (!Array.isArray(state.countries[a][key]) || !Array.isArray(state.countries[b][key])) return;
   state.countries[a][key] = state.countries[a][key].filter((x) => x !== b);
   state.countries[b][key] = state.countries[b][key].filter((x) => x !== a);
+}
+
+function countryLives(state, id) {
+  return !!(id && state.countries[id] && !state.countries[id].eliminated);
+}
+
+/** Drop armies, battles and treaties of a country that no longer exists. */
+function severCountry(state, cid) {
+  if (!state.countries[cid]) return;
+  for (const id of Object.keys(state.armies || {})) {
+    if (state.armies[id].owner === cid) removeArmy(state, id);
+  }
+  for (const pid of Object.keys(state.battles || {})) {
+    const battle = state.battles[pid];
+    if (battle.attackerId === cid || battle.defenderId === cid) delete state.battles[pid];
+  }
+  for (const other of COUNTRY_ORDER) {
+    if (other === cid) continue;
+    linkRemove(state, "wars", cid, other);
+    linkRemove(state, "naps", cid, other);
+    linkRemove(state, "allies", cid, other);
+    delete state.countries[other].truceUntil?.[cid];
+    delete state.countries[other].relations?.[cid];
+    delete state.countries[cid].relations?.[other];
+    delete state.countries[cid].truceUntil?.[other];
+  }
+  state.countries[cid].wars = [];
+  state.countries[cid].naps = [];
+  state.countries[cid].allies = [];
+  if (Array.isArray(state.offers)) state.offers = state.offers.filter((offer) => offer.from !== cid && offer.to !== cid);
+  if (state.warSince) {
+    for (const key of Object.keys(state.warSince)) {
+      if (key.split("|").includes(cid)) delete state.warSince[key];
+    }
+  }
+}
+
+function heirForProvince(state, pid) {
+  const present = [];
+  for (const army of armiesIn(state, pid)) {
+    if (countryLives(state, army.owner) && !present.includes(army.owner)) present.push(army.owner);
+  }
+  present.sort((a, b) => countryStrength(state, b) - countryStrength(state, a) || COUNTRY_ORDER.indexOf(a) - COUNTRY_ORDER.indexOf(b));
+  if (present.length) return present[0];
+  const tally = new Map();
+  for (const nid of MAP[pid].neighbors) {
+    const owner = state.provinces[nid]?.ownerId;
+    if (!countryLives(state, owner)) continue;
+    tally.set(owner, (tally.get(owner) || 0) + 1);
+  }
+  const ranked = [...tally.entries()].sort((a, b) => b[1] - a[1] || COUNTRY_ORDER.indexOf(a[0]) - COUNTRY_ORDER.indexOf(b[0]));
+  if (ranked.length) return ranked[0][0];
+  if (countryLives(state, state.playerId)) return state.playerId;
+  return COUNTRY_ORDER.find((id) => countryLives(state, id)) || COUNTRY_ORDER[0];
+}
+
+/**
+ * A province needs a living owner. Occupation by a country that no longer exists
+ * ends, and the land stays with its owner. If the owner is gone too, a living
+ * occupier inherits it; otherwise a living army there, then the neighbor with
+ * the most shared borders.
+ */
+function settleProvinces(state, { log = false } = {}) {
+  const freed = [];
+  for (const pid of MAP_ORDER) {
+    const province = state.provinces[pid];
+    if (!province) continue;
+    const ownerDead = !countryLives(state, province.ownerId);
+    const occupierDead = province.occupierId && !countryLives(state, province.occupierId);
+    if (occupierDead && !ownerDead) {
+      freed.push({ pid, from: province.occupierId, owner: province.ownerId });
+      province.occupierId = null;
+    }
+    if (!ownerDead) continue;
+    const heir = countryLives(state, province.occupierId) ? province.occupierId : heirForProvince(state, pid);
+    const previous = province.ownerId;
+    province.ownerId = heir;
+    province.occupierId = null;
+    if (log) {
+      const past = COUNTRIES[previous]?.name || "o antigo dono";
+      pushLog(state, `${MAP[pid].name} ficou com ${COUNTRIES[heir].name}, porque ${past} não existe mais.`);
+    }
+  }
+  if (log && freed.length) {
+    const groups = new Map();
+    for (const item of freed) {
+      const key = `${item.from}|${item.owner}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(MAP[item.pid].name);
+    }
+    for (const [key, names] of groups) {
+      const [from, owner] = key.split("|");
+      pushLog(state, `${COUNTRIES[from].name} deixou de ocupar ${names.join(", ")}. A terra segue com ${COUNTRIES[owner].name}.`);
+    }
+  }
 }
 
 function setRelation(state, a, b, value) {
@@ -972,27 +1072,9 @@ function capitulate(state, loserId, winnerId, capitalName) {
       p.occupierId = null;
     }
   }
-  for (const id of Object.keys(state.armies)) {
-    if (state.armies[id].owner === loserId) removeArmy(state, id);
-  }
-  for (const pid of Object.keys(state.battles)) {
-    const b = state.battles[pid];
-    if (b.attackerId === loserId || b.defenderId === loserId) delete state.battles[pid];
-  }
-  for (const other of COUNTRY_ORDER) {
-    if (other === loserId) continue;
-    linkRemove(state, "wars", loserId, other);
-    linkRemove(state, "naps", loserId, other);
-    linkRemove(state, "allies", loserId, other);
-    delete state.countries[other].truceUntil[loserId];
-    delete state.countries[other].relations[loserId];
-    delete loser.relations[other];
-    delete loser.truceUntil[other];
-  }
-  loser.wars = [];
-  loser.naps = [];
-  loser.allies = [];
-  state.offers = state.offers.filter((o) => o.from !== loserId && o.to !== loserId);
+  severCountry(state, loserId);
+  settleProvinces(state, { log: true });
+  bounceIllegal(state);
   const where = capitalName ? ` A capital ${capitalName} caiu.` : "";
   const text = `${loserName(loserId)} capitulou.${where} ${COUNTRIES[winnerId].name} anexou o país${loot ? ` e recolheu ${loot} de ouro` : ""}.`;
   pushLog(state, text);
@@ -1027,9 +1109,9 @@ function eliminateLandless(state) {
     if (c.eliminated) continue;
     if (provincesOwned(state, cid).length === 0) {
       c.eliminated = true;
-      for (const id of Object.keys(state.armies)) {
-        if (state.armies[id].owner === cid) removeArmy(state, id);
-      }
+      severCountry(state, cid);
+      settleProvinces(state, { log: true });
+      bounceIllegal(state);
       pushLog(state, `${COUNTRIES[cid].name} ficou sem território e deixou de existir.`);
       if (cid === state.playerId) state.phase = "defeat";
     }

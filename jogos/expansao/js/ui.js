@@ -1030,7 +1030,7 @@ function helpHtml() {
     <h3>Batalha e retirada</h3>
     <p>A batalha dura várias rodadas, uma por turno. Quem entra no território inimigo deixa o defensor reagir antes da primeira rodada. Antes de encerrar o turno dá para reposicionar ou recuar para uma província amiga adjacente. Recuar custa vida: mais na linha de frente, menos na reserva. Se não sobrar defensor, a província fica ocupada.</p>
     <h3>Conquista</h3>
-    <p>Ocupar não anexa na hora. Na paz com cessões, quem ocupa fica com a terra. Na paz branca, a ocupação acaba. Se a capital for ocupada, o país capitula e é anexado.</p>
+    <p>Ocupar não anexa na hora. Na paz com cessões, quem ocupa fica com a terra. Na paz branca, a ocupação acaba. Se a capital cair, o país capitula. Quem tomou a capital anexa as províncias livres e as que ele mesmo ocupava. Província ocupada por outro país vivo passa a esse ocupante. O que o país caído ocupava em terra alheia volta ao dono. Cidades e obras ficam na terra.</p>
     <h3>Diplomacia</h3>
     <p>Declare guerra, proponha paz, pacto de não agressão ou aliança. A IA aceita ou recusa conforme relação, força e placar. A aliança é defensiva. Depois da paz há trégua de cinco turnos.</p>
     <h3>Salvar</h3>
