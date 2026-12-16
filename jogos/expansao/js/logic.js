@@ -9,9 +9,13 @@
 
 import {
   BORDER_ARMY_PROVINCE,
+  BUILDINGS,
+  CITY_RULES,
   COUNTRIES,
   COUNTRY_ORDER,
+  FEDERAL_CITY_NAME,
   FISCAL,
+  FOUNDED_NAME_POOL,
   MAP,
   MAP_ORDER,
   POSITIONS,
@@ -22,7 +26,7 @@ import {
   capitalId,
 } from "./data.js";
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 const COMBAT_SCALE = 4.5;
 const MANPOWER_CAP = 500;
 const LOG_CAP = 140;
@@ -81,8 +85,9 @@ export function createInitialState(playerId) {
     log: [],
     notices: [],
     lastReport: null,
-    seq: { army: 1, regiment: 1, offer: 1 },
+    seq: { army: 1, regiment: 1, offer: 1, city: 1 },
   };
+  for (const id of MAP_ORDER) ensureProvinceCities(state, id);
   for (const cid of COUNTRY_ORDER) setupCountryForces(state, cid);
   const eco = applyEconomy(state);
   const me = COUNTRIES[playerId].name;
@@ -136,7 +141,7 @@ function addRegiment(state, army, type, position) {
 }
 
 export function isValidSave(data) {
-  if (!data || data.version !== SAVE_VERSION) return false;
+  if (!data || (data.version !== 1 && data.version !== SAVE_VERSION)) return false;
   if (!data.playerId || !COUNTRIES[data.playerId]) return false;
   if (!data.provinces || !data.countries || !data.armies || !data.regiments) return false;
   if (Object.keys(data.provinces).length !== MAP_ORDER.length) return false;
@@ -144,6 +149,189 @@ export function isValidSave(data) {
     if (!data.provinces[id] || !COUNTRIES[data.provinces[id].ownerId]) return false;
   }
   return true;
+}
+
+function blankSlots(kind) {
+  return Array.from({ length: CITY_RULES.slots[kind] }, () => null);
+}
+
+function makeCity(state, name, kind) {
+  const id = `c${state.seq.city++}`;
+  return { id, name, kind, slots: blankSlots(kind) };
+}
+
+function ensureProvinceCities(state, pid) {
+  const province = state.provinces[pid];
+  if (!Array.isArray(province.cities)) province.cities = [];
+  const map = MAP[pid];
+  if (map.capitalOf && !province.cities.some((city) => city.kind === "federal")) {
+    province.cities.unshift(makeCity(state, FEDERAL_CITY_NAME[map.capitalOf], "federal"));
+  }
+  if (!province.cities.some((city) => city.kind === "provincial")) {
+    const federal = province.cities.findIndex((city) => city.kind === "federal");
+    const city = makeCity(state, map.name, "provincial");
+    if (federal >= 0) province.cities.splice(federal + 1, 0, city);
+    else province.cities.unshift(city);
+  }
+  for (const city of province.cities) {
+    const need = CITY_RULES.slots[city.kind] || 0;
+    if (!Array.isArray(city.slots)) city.slots = blankSlots(city.kind);
+    while (city.slots.length < need) city.slots.push(null);
+    if (city.slots.length > need) city.slots.length = need;
+  }
+}
+
+/** Old saves from expansao-v1 gain cities and empty slots without discarding the match. */
+export function migrateSave(data) {
+  if (!isValidSave(data)) return data;
+  if (!data.seq) data.seq = { army: 1, regiment: 1, offer: 1, city: 1 };
+  if (!data.seq.city) data.seq.city = 1;
+  for (const id of MAP_ORDER) ensureProvinceCities(data, id);
+  let maxCity = data.seq.city;
+  for (const id of MAP_ORDER) {
+    for (const city of data.provinces[id].cities) {
+      const n = Number(String(city.id).replace(/\D/g, "")) || 0;
+      if (n >= maxCity) maxCity = n + 1;
+    }
+  }
+  data.seq.city = maxCity;
+  data.version = SAVE_VERSION;
+  return data;
+}
+
+function cityById(state, pid, cityId) {
+  return (state.provinces[pid]?.cities || []).find((city) => city.id === cityId) || null;
+}
+
+function findCity(state, cityId) {
+  for (const pid of MAP_ORDER) {
+    const city = cityById(state, pid, cityId);
+    if (city) return { pid, city };
+  }
+  return null;
+}
+
+function provinceBuildingMods(state, pid) {
+  const controller = controllerId(state, pid);
+  let defTaken = 1;
+  let cav = 1;
+  let art = 1;
+  for (const building of finishedBuildings(state, pid)) {
+    defTaken *= building.defTaken;
+    cav *= building.cavDamage;
+    art *= building.artDamage;
+  }
+  return { controller, defTaken, cav, art };
+}
+
+export function finishedBuildings(state, pid) {
+  const out = [];
+  for (const city of state.provinces[pid]?.cities || []) {
+    for (const slot of city.slots) {
+      if (slot && slot.remaining === 0 && BUILDINGS[slot.buildingId]) out.push(BUILDINGS[slot.buildingId]);
+    }
+  }
+  return out;
+}
+
+function canDevelop(state, countryId, pid) {
+  const province = state.provinces[pid];
+  return province && province.ownerId === countryId && !province.occupierId && !state.countries[countryId]?.eliminated;
+}
+
+export function recruitCost(state, countryId, provinceId, type) {
+  const troop = TROOPS[type];
+  if (!troop) return { gold: 0, mp: 0 };
+  let gold = troop.gold;
+  let mp = troop.mp;
+  if (canDevelop(state, countryId, provinceId)) {
+    for (const building of finishedBuildings(state, provinceId)) {
+      const types = building.recruitTypes;
+      if (types && !types.includes(type)) continue;
+      gold *= building.recruitGold;
+      mp *= building.recruitMp;
+    }
+  }
+  return { gold: Math.max(1, Math.round(gold)), mp: Math.max(0, Math.round(mp)) };
+}
+
+export function foundCity(state, countryId, pid) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  if (!canDevelop(state, countryId, pid)) return fail("Só dá para fundar cidade numa província sua, sem ocupação.");
+  if (state.battles[pid]) return fail("Não dá para fundar cidade no meio de uma batalha.");
+  const province = state.provinces[pid];
+  const founded = province.cities.filter((city) => city.kind === "founded");
+  if (founded.length >= CITY_RULES.maxFounded) return fail(`Esta província já tem ${CITY_RULES.maxFounded} cidades fundadas.`);
+  const country = state.countries[countryId];
+  if (country.gold < CITY_RULES.foundGold) return fail(`Fundar custa ${CITY_RULES.foundGold} de ouro.`);
+  if (country.manpower < CITY_RULES.foundMp) return fail(`Fundar custa ${CITY_RULES.foundMp} de mão de obra.`);
+  const used = new Set(province.cities.map((city) => city.name));
+  let name = FOUNDED_NAME_POOL.find((candidate) => !used.has(candidate));
+  if (!name) name = `Povoado ${founded.length + 1}`;
+  country.gold -= CITY_RULES.foundGold;
+  country.manpower -= CITY_RULES.foundMp;
+  const city = makeCity(state, name, "founded");
+  province.cities.push(city);
+  const msg = `${COUNTRIES[countryId].name} fundou ${name} em ${MAP[pid].name}.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function startBuilding(state, countryId, pid, cityId, buildingId) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  const building = BUILDINGS[buildingId];
+  if (!building) return fail("Construção desconhecida.");
+  if (!canDevelop(state, countryId, pid)) return fail("Só dá para construir numa província sua, sem ocupação.");
+  const city = cityById(state, pid, cityId);
+  if (!city) return fail("Cidade não encontrada.");
+  if (!building.where.includes(city.kind)) return fail(`${building.name} não cabe neste tipo de cidade.`);
+  if (city.slots.some((slot) => slot && slot.buildingId === buildingId)) {
+    return fail(`${city.name} já tem ${building.name}.`);
+  }
+  const index = city.slots.findIndex((slot) => !slot);
+  if (index < 0) return fail(`${city.name} não tem terreno livre.`);
+  const country = state.countries[countryId];
+  if (country.gold < building.gold) return fail(`Ouro insuficiente para ${building.name} (custa ${building.gold}).`);
+  if (country.manpower < building.mp) return fail(`Mão de obra insuficiente para ${building.name} (custa ${building.mp}).`);
+  country.gold -= building.gold;
+  country.manpower -= building.mp;
+  city.slots[index] = { buildingId, remaining: building.turns };
+  const msg = building.turns <= 0
+    ? `${building.name} ficou pronta em ${city.name}.`
+    : `Começou a obra de ${building.name} em ${city.name}. Fica pronta em ${building.turns} turno${building.turns > 1 ? "s" : ""}.`;
+  if (building.turns <= 0) pushLog(state, msg);
+  else if (countryId === state.playerId) pushLog(state, msg);
+  return ok(msg);
+}
+
+export function demolishBuilding(state, countryId, pid, cityId, slotIndex) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  if (!canDevelop(state, countryId, pid)) return fail("Só dá para demolir numa província sua, sem ocupação.");
+  const city = cityById(state, pid, cityId);
+  const slot = city?.slots?.[slotIndex];
+  if (!slot) return fail("Não há construção nesse terreno.");
+  const name = BUILDINGS[slot.buildingId]?.name || "A construção";
+  city.slots[slotIndex] = null;
+  const msg = `${name} foi demolida em ${city.name}. O terreno ficou livre.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+function tickConstruction(state) {
+  for (const pid of MAP_ORDER) {
+    const owner = state.provinces[pid].ownerId;
+    if (state.countries[owner]?.eliminated) continue;
+    for (const city of state.provinces[pid].cities || []) {
+      for (const slot of city.slots) {
+        if (!slot || slot.remaining <= 0) continue;
+        slot.remaining -= 1;
+        if (slot.remaining > 0) continue;
+        const building = BUILDINGS[slot.buildingId];
+        const where = city.kind === "federal" ? `, capital federal` : city.kind === "provincial" ? `, capital de província` : "";
+        pushLog(state, `A construção ${building.name} ficou pronta em ${city.name}${where}.`);
+      }
+    }
+  }
 }
 
 export function controllerId(state, pid) {
@@ -226,15 +414,29 @@ export function production(state, countryId) {
   const fiscal = FISCAL[c.fiscal] || FISCAL.media;
   let gold = 0;
   let mp = 0;
+  let upkeep = 0;
   for (const id of MAP_ORDER) {
     if (controllerId(state, id) !== countryId) continue;
     const owned = state.provinces[id].ownerId === countryId && !state.provinces[id].occupierId;
     gold += MAP[id].tax * (owned ? 1 : 0.7);
     mp += MAP[id].mp * (owned ? 1 : 0.45);
+    for (const city of state.provinces[id].cities || []) {
+      if (city.kind === "founded") {
+        gold += CITY_RULES.foundedGold;
+        mp += CITY_RULES.foundedMp;
+      }
+      for (const slot of city.slots || []) {
+        if (!slot || slot.remaining > 0) continue;
+        const building = BUILDINGS[slot.buildingId];
+        if (!building) continue;
+        gold += building.goldPerTurn;
+        mp += building.mpPerTurn;
+        upkeep += building.upkeep;
+      }
+    }
   }
   gold *= fiscal.gold;
   mp *= fiscal.mp;
-  let upkeep = 0;
   for (const r of Object.values(state.regiments)) {
     const army = state.armies[r.armyId];
     if (army && army.owner === countryId) upkeep += TROOPS[r.type].upkeep;
@@ -385,8 +587,9 @@ export function recruit(state, countryId, provinceId, type, armyId) {
   if (!troop) return fail("Tipo de tropa desconhecido.");
   const country = state.countries[countryId];
   if (country.eliminated) return fail("Esse país não existe mais.");
-  if (country.gold < troop.gold) return fail(`Ouro insuficiente para ${troop.name} (custa ${troop.gold}).`);
-  if (country.manpower < troop.mp) return fail(`Mão de obra insuficiente para ${troop.name} (custa ${troop.mp}).`);
+  const cost = recruitCost(state, countryId, provinceId, type);
+  if (country.gold < cost.gold) return fail(`Ouro insuficiente para ${troop.name} (custa ${cost.gold}).`);
+  if (country.manpower < cost.mp) return fail(`Mão de obra insuficiente para ${troop.name} (custa ${cost.mp}).`);
   const p = state.provinces[provinceId];
   if (!p || p.ownerId !== countryId || p.occupierId) {
     return fail("Só é possível recrutar numa província sua, sem ocupação inimiga.");
@@ -395,8 +598,8 @@ export function recruit(state, countryId, provinceId, type, armyId) {
   let army = armyId ? state.armies[armyId] : null;
   if (army && (army.owner !== countryId || army.provinceId !== provinceId)) return fail("Escolha um exército desta província.");
   if (!army) army = createArmy(state, countryId, provinceId, "campo", null);
-  country.gold -= troop.gold;
-  country.manpower -= troop.mp;
+  country.gold -= cost.gold;
+  country.manpower -= cost.mp;
   const pos = defaultPosition(state, type, army);
   addRegiment(state, army, type, pos);
   const msg = `${troop.name} entrou para ${army.name} em ${MAP[provinceId].name} (${POSITIONS[pos].label}).`;
@@ -566,6 +769,20 @@ function takeControl(state, pid, countryId) {
   p.occupierId = countryId;
   if (capitalFall) capitulate(state, p.ownerId, countryId, map.name);
   else pushLog(state, `${map.name} foi ocupada por ${COUNTRIES[countryId].name}.`);
+  noteCapturedCities(state, pid, countryId);
+}
+
+function noteCapturedCities(state, pid, takerId) {
+  const bits = [];
+  for (const city of state.provinces[pid].cities || []) {
+    const done = (city.slots || [])
+      .filter((slot) => slot && slot.remaining === 0 && BUILDINGS[slot.buildingId])
+      .map((slot) => BUILDINGS[slot.buildingId].name);
+    if (city.kind === "federal") bits.push(`a capital federal ${city.name}${done.length ? ` (${done.join(", ")})` : ""}`);
+    else if (done.length || city.kind === "founded") bits.push(`${city.name}${done.length ? ` (${done.join(", ")})` : ""}`);
+  }
+  if (!bits.length) return;
+  pushLog(state, `${COUNTRIES[takerId].name} tomou as cidades de ${MAP[pid].name}: ${bits.join("; ")}.`);
 }
 
 function capitulate(state, loserId, winnerId, capitalName) {
@@ -725,13 +942,14 @@ function strike(regs, bucket, targets, ctx) {
   for (const r of livingFrom) {
     let mult = bucketMult(r, bucket, ctx.envelop);
     if (r.type === "cavalaria") mult *= ctx.terrain.cavMod;
+    if (ctx.unitMult) mult *= ctx.unitMult(r);
     const hpF = Math.max(0.35, r.hp / r.maxHp);
     power += r.atk * COMBAT_SCALE * hpF * mult;
   }
   power *= ctx.bonus || 1;
   if (power <= 0) return 0;
   const shield = ctx.againstDefender && ctx.garrisonShield ? 0.8 : 1;
-  const terr = ctx.againstDefender ? ctx.terrain.defMod : 1;
+    const terr = (ctx.againstDefender ? ctx.terrain.defMod : 1) * (ctx.againstDefender ? (ctx.wall || 1) : 1);
   const share = power / livingTo.length;
   let dealt = 0;
   for (const t of livingTo) {
@@ -762,7 +980,7 @@ function bucketMult(reg, bucket, envelop) {
   return 0;
 }
 
-function rangedVolley(regs, enemyGroups, terrain) {
+function rangedVolley(regs, enemyGroups, terrain, unitMult = () => 1) {
   const shooters = regs.filter((r) => r.hp > 0 && (r.type === "arqueiros" || r.type === "artilharia"));
   if (!shooters.length) return 0;
   const open = !protectedLine(enemyGroups);
@@ -781,7 +999,7 @@ function rangedVolley(regs, enemyGroups, terrain) {
     let mult = r.type === "artilharia" ? (backRank ? 1.6 : 0.5) : (backRank ? 1.35 : 0.55);
     if (r.type === "cavalaria") mult *= terrain.cavMod;
     const hpF = Math.max(0.35, r.hp / r.maxHp);
-    let power = r.atk * COMBAT_SCALE * hpF * mult;
+    let power = r.atk * COMBAT_SCALE * hpF * mult * unitMult(r);
     let targets = r.type === "artilharia" ? preferArt : preferArc;
     if (!targets.length) targets = back;
     if (!targets.length) targets = enemyGroups.guarnicao;
@@ -835,13 +1053,24 @@ export function resolveBattleRound(state, pid) {
   const atkShield = ag.guarnicao.some((r) => r.hp > 0);
   if (defShield) lines.push("A guarnição defensiva reduz o dano recebido.");
 
-  const rangedAtk = rangedVolley(atkRegs, dg, terrain);
-  const rangedDef = rangedVolley(defRegs, ag, terrain);
+  const cityMods = provinceBuildingMods(state, pid);
+  const unitMult = (reg) => {
+    const army = state.armies[reg.armyId];
+    if (!army || army.owner !== cityMods.controller) return 1;
+    if (reg.type === "cavalaria") return cityMods.cav;
+    if (reg.type === "artilharia") return cityMods.art;
+    return 1;
+  };
+  const rangedAtk = rangedVolley(atkRegs, dg, terrain, unitMult);
+  const rangedDef = rangedVolley(defRegs, ag, terrain, unitMult);
   if (rangedAtk) lines.push(`Bombardeio atacante: ${rangedAtk} de dano.`);
   if (rangedDef) lines.push(`Bombardeio defensor: ${rangedDef} de dano.`);
+  if (cityMods.defTaken < 1 && cityMods.controller === battle.defenderId) lines.push("As muralhas da cidade reduziram o dano de quem defende.");
+  if (cityMods.cav > 1) lines.push("Os estábulos impulsionaram a cavalaria de quem controla a província.");
+  if (cityMods.art > 1) lines.push("O arsenal impulsionou a artilharia de quem controla a província.");
 
-  const ctxAtk = { terrain, envelop: false, againstDefender: true, garrisonShield: defShield, bonus: 1 };
-  const ctxDef = { terrain, envelop: false, againstDefender: false, garrisonShield: atkShield, bonus: 1 };
+  const ctxAtk = { terrain, envelop: false, againstDefender: true, garrisonShield: defShield, bonus: 1, unitMult, wall: cityMods.controller === battle.defenderId ? cityMods.defTaken : 1 };
+  const ctxDef = { terrain, envelop: false, againstDefender: false, garrisonShield: atkShield, bonus: 1, unitMult, wall: 1 };
 
   let flankDmg = 0;
   const flankPairs = [
@@ -1279,6 +1508,34 @@ function aiRetreat(state, cid) {
   }
 }
 
+function aiDevelop(state, cid) {
+  const country = state.countries[cid];
+  const owned = provincesOwned(state, cid).filter((id) => canDevelop(state, cid, id) && !state.battles[id]);
+  if (country.gold > CITY_RULES.foundGold + 140 && country.manpower > CITY_RULES.foundMp + 24 && !country.wars.length) {
+    const room = owned.find((id) => state.provinces[id].cities.filter((city) => city.kind === "founded").length < 1);
+    if (room) foundCity(state, cid, room);
+  }
+  const preference = ["mercado", "quartel", "muralhas", "celeiro", "estabulos", "arsenal", "oficina", "feira"];
+  const cities = [];
+  for (const pid of owned) {
+    for (const city of state.provinces[pid].cities) {
+      const rank = city.kind === "federal" ? 0 : city.kind === "provincial" ? 1 : 2;
+      cities.push({ pid, city, rank });
+    }
+  }
+  cities.sort((a, b) => a.rank - b.rank);
+  for (const spot of cities) {
+    if (spot.city.slots.every((slot) => slot)) continue;
+    const present = new Set(spot.city.slots.filter(Boolean).map((slot) => slot.buildingId));
+    const choice = preference.find((id) => {
+      const building = BUILDINGS[id];
+      return !present.has(id) && building.where.includes(spot.city.kind) && country.gold >= building.gold + 40 && country.manpower >= building.mp;
+    });
+    if (!choice) continue;
+    if (startBuilding(state, cid, spot.pid, spot.city.id, choice).ok) return;
+  }
+}
+
 function aiRecruit(state, cid) {
   const c = state.countries[cid];
   let made = 0;
@@ -1472,6 +1729,7 @@ function aiAct(state, cid) {
   else if (c.manpower < 28) c.fiscal = "baixa";
   else c.fiscal = "media";
   aiFormation(state, cid);
+  aiDevelop(state, cid);
   aiDiplomacy(state, cid);
   if (state.phase !== "play" || c.eliminated) return;
   aiRetreat(state, cid);
@@ -1495,6 +1753,7 @@ export function endTurn(state) {
   }
   state.turn += 1;
   for (const army of Object.values(state.armies)) army.moved = false;
+  tickConstruction(state);
   const eco = applyEconomy(state);
   healArmies(state);
   driftRelations(state);

@@ -1,4 +1,10 @@
 import {
+  BUILDING_CATEGORIES,
+  BUILDING_ORDER,
+  BUILDINGS,
+  CATEGORY_ORDER,
+  CITY_KINDS,
+  CITY_RULES,
   COUNTRIES,
   COUNTRY_ORDER,
   FISCAL,
@@ -13,6 +19,7 @@ import {
   TROOP_ORDER,
   VIEWBOX,
   capitalId,
+  describeBuilding,
   startBorderNames,
 } from "./data.js";
 import {
@@ -22,6 +29,8 @@ import {
   atWar,
   breakPact,
   controllerId,
+  demolishBuilding,
+  foundCity,
   countryStrength,
   createInitialState,
   declareWar,
@@ -30,6 +39,7 @@ import {
   endTurn,
   isValidSave,
   mergeArmies,
+  migrateSave,
   moveArmy,
   moveDestinations,
   offerLabel,
@@ -37,6 +47,7 @@ import {
   production,
   propose,
   provincesOwned,
+  recruitCost,
   regimentsIn,
   regimentsOfArmy,
   respondOffer,
@@ -46,6 +57,7 @@ import {
   setPosition,
   sideOf,
   splitArmy,
+  startBuilding,
   statusWith,
   strikeNow,
   upcomingRound,
@@ -64,6 +76,8 @@ const ui = {
   regimentId: null,
   paper: false,
   edition: null,
+  buildCity: null,
+  buildCat: "economia",
   pendingMove: null,
   split: {},
   flash: "",
@@ -285,7 +299,7 @@ function mapSvg() {
       <polygon points="${map.points}" fill="${owner.color}" stroke="${stroke}" stroke-width="${width}" class="${battle ? "battle-stroke" : ""}" ${legal ? 'stroke-dasharray="5 3"' : ""}/>
       ${occ ? `<polygon points="${map.points}" fill="${occ}" opacity="0.62"/>` : ""}
       ${occ ? `<polygon points="${map.points}" fill="url(#hatch)"/>` : ""}
-      ${map.isCapital ? `<polygon class="cap-star" points="${star(map.cx, map.cy - 16, 8)}" fill="#fff8dc" stroke="#2a3144" stroke-width="1"/>` : ""}
+      ${cityMarks(map, p)}
     </g>`;
   }).join("");
   const byProvince = {};
@@ -326,6 +340,19 @@ function tokenSpot(cx, cy, index, total) {
     x: (cx + Math.cos(angle) * 15).toFixed(1),
     y: (cy + 8 + Math.sin(angle) * 13).toFixed(1),
   };
+}
+
+function cityMarks(map, province) {
+  const cities = province.cities || [];
+  const federal = cities.some((city) => city.kind === "federal");
+  const founded = cities.filter((city) => city.kind === "founded").length;
+  const markX = map.cx + (federal ? 13 : 0);
+  const markY = map.cy - 16;
+  const bits = [];
+  if (federal) bits.push(`<polygon class="cap-star" points="${star(map.cx - 8, map.cy - 16, 8)}" fill="#fff8dc" stroke="#2a3144" stroke-width="1"/>`);
+  bits.push(`<rect class="city-mark" x="${(markX - 3.2).toFixed(1)}" y="${(markY - 3.2).toFixed(1)}" width="6.4" height="6.4" fill="#f5f5f5" stroke="#2a3144" stroke-width="1"/>`);
+  if (founded) bits.push(`<text class="city-count" x="${(markX + 8).toFixed(1)}" y="${(markY + 3).toFixed(1)}" font-size="8" font-family="Courier New, monospace" fill="#1d1a16">+${founded}</text>`);
+  return bits.join("");
 }
 
 function star(cx, cy, r) {
@@ -373,6 +400,72 @@ function provinceHostile(pid) {
   return armiesIn(state, pid).some((army) => army.owner !== state.playerId && atWar(state, state.playerId, army.owner));
 }
 
+function citiesPanel(pid) {
+  const province = state.provinces[pid];
+  const cities = province.cities || [];
+  const mine = province.ownerId === state.playerId && !province.occupierId;
+  const founded = cities.filter((city) => city.kind === "founded").length;
+  const cards = cities.map((city) => cityCard(pid, city, mine)).join("");
+  const foundBtn = mine && founded < CITY_RULES.maxFounded
+    ? `<button type="button" class="small" data-action="found" data-id="${pid}">Fundar cidade (${CITY_RULES.foundGold} ouro, ${CITY_RULES.foundMp} mão)</button>`
+    : "";
+  return `<section class="cities">
+    <h3>Cidades</h3>
+    <p class="muted">Cidades fundadas ${founded} de ${CITY_RULES.maxFounded}. Cada uma rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno e tem ${CITY_RULES.slots.founded} terrenos.</p>
+    ${cards}
+    ${foundBtn}
+    ${mine ? "" : `<p class="muted">Ocupação ou terra alheia: as obras ficam com o dono da província.</p>`}
+  </section>`;
+}
+
+function cityCard(pid, city, mine) {
+  const slots = city.slots.map((slot, index) => slotCell(pid, city, slot, index, mine)).join("");
+  const catalog = ui.buildCity === city.id ? catalogBox(pid, city) : "";
+  return `<article class="city-card">
+    <div class="row">
+      <strong>${esc(city.name)}</strong>
+      <span class="tag">${esc(CITY_KINDS[city.kind])}</span>
+      <span class="muted">${city.slots.length} terrenos</span>
+    </div>
+    <div class="slots">${slots}</div>
+    ${catalog}
+  </article>`;
+}
+
+function slotCell(pid, city, slot, index, mine) {
+  if (!slot) {
+    return `<div class="slot empty">
+      <span>Terreno livre</span>
+      ${mine ? `<button type="button" class="small secondary" data-action="open-catalog" data-id="${city.id}">Construir</button>` : ""}
+    </div>`;
+  }
+  const building = BUILDINGS[slot.buildingId];
+  const progress = slot.remaining > 0
+    ? `<span class="muted">Em obra: faltam ${slot.remaining} turno${slot.remaining > 1 ? "s" : ""}.</span>`
+    : `<span>${esc(describeBuilding(building))}</span>`;
+  return `<div class="slot">
+    <strong>${esc(building.name)}</strong>
+    <span class="tag">${esc(BUILDING_CATEGORIES[building.category])}</span>
+    ${progress}
+    ${mine ? `<button type="button" class="small secondary" data-action="demolish" data-id="${city.id}" data-province="${pid}" data-slot="${index}">Demolir</button>` : ""}
+  </div>`;
+}
+
+function catalogBox(pid, city) {
+  const tabs = CATEGORY_ORDER.map((id) => `<button type="button" class="small ${ui.buildCat === id ? "" : "secondary"}" data-action="build-cat" data-id="${id}">${esc(BUILDING_CATEGORIES[id])}</button>`).join("");
+  const options = BUILDING_ORDER.filter((id) => BUILDINGS[id].category === ui.buildCat && BUILDINGS[id].where.includes(city.kind)).map((id) => {
+    const building = BUILDINGS[id];
+    const taken = city.slots.some((slot) => slot && slot.buildingId === id);
+    return `<button type="button" class="small" data-action="build" data-id="${city.id}" data-province="${pid}" data-building="${id}" ${taken ? "disabled" : ""}>
+      ${esc(building.name)} · ${building.gold} ouro${building.mp ? `, ${building.mp} mão` : ""} · ${building.turns} turno${building.turns > 1 ? "s" : ""}
+    </button><span class="muted">${esc(describeBuilding(building))}</span>`;
+  }).join("");
+  return `<div class="catalog">
+    <div class="row">${tabs}<button type="button" class="small secondary" data-action="close-catalog">Fechar</button></div>
+    <div class="stack">${options}</div>
+  </div>`;
+}
+
 function provinceTab() {
   const pid = ui.provinceId;
   if (!pid || !MAP[pid]) return overview() + armyList();
@@ -397,6 +490,7 @@ function provinceTab() {
     <p>${esc(provinceSummary(pid))}</p>
     <p class="muted">${esc(terrain.label)}. ${esc(terrain.note)} Renda ${map.tax} ouro e ${map.mp} mão de obra por turno se for sua.</p>
     <p>Controle: <strong>${esc(COUNTRIES[ctrl].name)}</strong>${mine ? "" : p.ownerId === state.playerId ? " · ocupada, renda reduzida para o ocupante" : ""}</p>
+    ${citiesPanel(pid)}
     ${battle ? battleBox(battle, round) : ""}
     ${selectionOrders()}
     ${ui.pendingMove ? confirmMove() : ""}
@@ -556,9 +650,10 @@ function recruitBox(pid) {
   const c = state.countries[state.playerId];
   const buttons = TROOP_ORDER.map((type) => {
     const t = TROOPS[type];
-    const afford = c.gold >= t.gold && c.manpower >= t.mp;
+    const cost = recruitCost(state, state.playerId, pid, type);
+    const afford = c.gold >= cost.gold && c.manpower >= cost.mp;
     return `<button type="button" class="small" data-action="recruit" data-id="${type}" ${afford ? "" : "disabled"}>
-      ${esc(t.name)} · ${t.gold} ouro, ${t.mp} mão · atq ${t.atk} def ${t.def} vida ${t.hp}
+      ${esc(t.name)} · ${cost.gold} ouro, ${cost.mp} mão · atq ${t.atk} def ${t.def} vida ${t.hp}
     </button><span class="muted">${esc(t.desc)} Manutenção ${t.upkeep}/turno.</span>`;
   }).join("");
   return `<h3>Recrutar</h3>
@@ -657,7 +752,10 @@ function helpHtml() {
     <h3>Objetivo</h3>
     <p>Você governa um dos cinco países. Vence quem anexar os outros. A derrota chega se a capital cair ou se você ficar sem províncias.</p>
     <h3>Mapa</h3>
-    <p>Cada país tem dez províncias. A estrela marca a capital. A cor é o dono; as listras mostram ocupação. Toque a província para ver renda, terreno e tropas.</p>
+    <p>Cada país tem dez províncias. A estrela marca a capital federal. O quadradinho branco é a capital da província. Um +N ao lado conta as cidades fundadas. A cor é o dono; as listras mostram ocupação. Toque a província para ver renda, cidades, terreno e tropas.</p>
+    <h3>Cidades e construções</h3>
+    <p>Toda província começa com a sua capital, que tem ${CITY_RULES.slots.provincial} terrenos. A província da capital federal tem, além disso, a cidade do trono, com ${CITY_RULES.slots.federal} terrenos. Dá para fundar mais ${CITY_RULES.maxFounded} cidades em cada província, por ${CITY_RULES.foundGold} de ouro e ${CITY_RULES.foundMp} de mão de obra. Cidade fundada rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno e tem ${CITY_RULES.slots.founded} terrenos.</p>
+    <p>As obras são de duas categorias, Economia básica e Militar, nas capitais e nas cidades comuns. Custam ouro (algumas também mão de obra), levam turnos e não se repetem na mesma cidade. Demolir libera o terreno. Os efeitos entram na renda, no recrutamento da província e na batalha local. A lista com os números de cada obra está na <a href="../expansao-construcoes/">tabela de construções</a>.</p>
     <h3>Turnos e economia</h3>
     <p>No seu turno você recruta, marcha, ajusta a formação e trata da diplomacia. Encerrar turno passa a vez: a IA age, uma rodada de cada batalha pronta é resolvida, e a renda entra. Cada província gera ouro e mão de obra. Província ocupada rende menos e o ouro vai para quem ocupa. A manutenção das tropas sai do ouro. Tributos baixos, moderados ou altos trocam ouro por mão de obra.</p>
     <h3>Exércitos</h3>
@@ -699,6 +797,8 @@ function classifyFact(text) {
   if (line.includes("paz")) return { kicker: "Paz", rank: 2 };
   if (line.includes("aliança") || line.includes("pacto")) return { kicker: "Diplomacia", rank: 3 };
   if (line.includes("batalha") || line.includes("rodada") || line.includes("combate")) return { kicker: "Batalha", rank: 3 };
+  if (line.includes("tomou as cidades") || line.includes("fundou")) return { kicker: "Cidade", rank: 3 };
+  if (line.includes("ficou pronta")) return { kicker: "Construção", rank: 3 };
   if (line.includes("ocup") || line.includes("libert")) return { kicker: "Ocupação", rank: 4 };
   if (line.includes("recu") || line.includes("retirada") || line.includes("desengaj")) return { kicker: "Retirada", rank: 4 };
   return null;
@@ -1126,6 +1226,25 @@ function onClick(event) {
     render();
     return;
   }
+  if (action === "found") return act(foundCity(state, state.playerId, id));
+  if (action === "open-catalog") {
+    ui.buildCity = id;
+    ui.buildCat = "economia";
+    render();
+    return;
+  }
+  if (action === "close-catalog") {
+    ui.buildCity = null;
+    render();
+    return;
+  }
+  if (action === "build-cat") {
+    ui.buildCat = id;
+    render();
+    return;
+  }
+  if (action === "build") return act(startBuilding(state, state.playerId, el.dataset.province, id, el.dataset.building));
+  if (action === "demolish") return act(demolishBuilding(state, state.playerId, el.dataset.province, id, Number(el.dataset.slot)));
   if (action === "clear-selection") {
     setSelection([]);
     ui.pendingMove = null;
@@ -1366,7 +1485,8 @@ function loadGame(silentMissing) {
     render();
     return;
   }
-  state = data;
+  state = migrateSave(data);
+  saveGame(false);
   ui.tab = "provincia";
   ui.provinceId = provincesOwned(state, state.playerId)[0] || MAP_ORDER[0];
   ui.armyId = null;
