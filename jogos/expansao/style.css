@@ -372,6 +372,16 @@ p { margin: 0.35rem 0; }
 .admin-actions .small, .admin-table th .small { min-height: 36px; }
 .tip { display: inline-block; cursor: help; }
 .admin label input, .qty input[type="number"] { font-family: inherit; min-height: 40px; border: 2px solid var(--ink); border-radius: 8px; padding: 0.2rem 0.4rem; }
+.army-list { display: grid; gap: 0.65rem; }
+.army-card {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 0.5rem 0.6rem;
+  background: #fff;
+}
+.army-card.selected { background: #d9e8f8; }
+.army-actions, .raise-places { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.army-actions .small, .raise-places .small { min-height: 36px; }
 .qty { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin: 0.4rem 0; }
 .qty input[type="number"] { width: 4.5rem; }
 .qty input[type="range"] { flex: 1; min-width: 8rem; }
