@@ -111,6 +111,229 @@ export const TROOPS = {
 
 export const TROOP_ORDER = ["infantaria", "arqueiros", "cavalaria", "artilharia"];
 
+/** City and building rules. The page jogos/expansao-construcoes/ reads these same values. */
+export const CITY_RULES = {
+  slots: { federal: 7, provincial: 3, founded: 2 },
+  maxFounded: 5,
+  foundGold: 90,
+  foundMp: 12,
+  foundedGold: 3,
+  foundedMp: 1,
+};
+
+export const FEDERAL_CITY_NAME = {
+  aurelia: "Trono de Aurélia",
+  bravante: "Trono de Bravante",
+  cerdanha: "Trono de Cerdanha",
+  douralia: "Trono de Dourália",
+  estiria: "Trono de Estíria",
+};
+
+export const FOUNDED_NAME_POOL = [
+  "Vila Nova",
+  "São Bento",
+  "Aldeia Rica",
+  "Porto Seco",
+  "Campo Belo",
+  "Santa Luz",
+  "Ribeirão",
+  "Olival",
+];
+
+export const CITY_KINDS = {
+  federal: "Capital federal",
+  provincial: "Capital de província",
+  founded: "Cidade comum",
+};
+
+export const BUILDING_CATEGORIES = {
+  economia: "Economia básica",
+  militar: "Militar",
+};
+
+export const CATEGORY_ORDER = ["economia", "militar"];
+
+const EVERY_CITY = ["federal", "provincial", "founded"];
+
+export const BUILDINGS = {
+  mercado: {
+    id: "mercado",
+    name: "Mercado",
+    category: "economia",
+    where: EVERY_CITY,
+    gold: 70,
+    mp: 0,
+    turns: 2,
+    upkeep: 1,
+    goldPerTurn: 8,
+    mpPerTurn: 0,
+    recruitGold: 1,
+    recruitMp: 1,
+    recruitTypes: null,
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  feira: {
+    id: "feira",
+    name: "Feira",
+    category: "economia",
+    where: EVERY_CITY,
+    gold: 45,
+    mp: 0,
+    turns: 1,
+    upkeep: 0,
+    goldPerTurn: 4,
+    mpPerTurn: 0,
+    recruitGold: 1,
+    recruitMp: 1,
+    recruitTypes: null,
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  celeiro: {
+    id: "celeiro",
+    name: "Celeiro",
+    category: "economia",
+    where: EVERY_CITY,
+    gold: 55,
+    mp: 0,
+    turns: 2,
+    upkeep: 0,
+    goldPerTurn: 0,
+    mpPerTurn: 4,
+    recruitGold: 1,
+    recruitMp: 1,
+    recruitTypes: null,
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  oficina: {
+    id: "oficina",
+    name: "Oficina",
+    category: "economia",
+    where: EVERY_CITY,
+    gold: 85,
+    mp: 0,
+    turns: 2,
+    upkeep: 2,
+    goldPerTurn: 5,
+    mpPerTurn: 0,
+    recruitGold: 0.85,
+    recruitMp: 1,
+    recruitTypes: null,
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  quartel: {
+    id: "quartel",
+    name: "Quartel",
+    category: "militar",
+    where: EVERY_CITY,
+    gold: 70,
+    mp: 8,
+    turns: 2,
+    upkeep: 1,
+    goldPerTurn: 0,
+    mpPerTurn: 3,
+    recruitGold: 0.8,
+    recruitMp: 0.8,
+    recruitTypes: ["infantaria"],
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  muralhas: {
+    id: "muralhas",
+    name: "Muralhas",
+    category: "militar",
+    where: EVERY_CITY,
+    gold: 95,
+    mp: 0,
+    turns: 3,
+    upkeep: 1,
+    goldPerTurn: 0,
+    mpPerTurn: 0,
+    recruitGold: 1,
+    recruitMp: 1,
+    recruitTypes: null,
+    defTaken: 0.82,
+    cavDamage: 1,
+    artDamage: 1,
+  },
+  estabulos: {
+    id: "estabulos",
+    name: "Estábulos",
+    category: "militar",
+    where: EVERY_CITY,
+    gold: 80,
+    mp: 6,
+    turns: 2,
+    upkeep: 2,
+    goldPerTurn: 0,
+    mpPerTurn: 0,
+    recruitGold: 0.85,
+    recruitMp: 1,
+    recruitTypes: ["cavalaria"],
+    defTaken: 1,
+    cavDamage: 1.2,
+    artDamage: 1,
+  },
+  arsenal: {
+    id: "arsenal",
+    name: "Arsenal",
+    category: "militar",
+    where: EVERY_CITY,
+    gold: 110,
+    mp: 10,
+    turns: 3,
+    upkeep: 2,
+    goldPerTurn: 0,
+    mpPerTurn: 0,
+    recruitGold: 0.85,
+    recruitMp: 1,
+    recruitTypes: ["artilharia"],
+    defTaken: 1,
+    cavDamage: 1,
+    artDamage: 1.25,
+  },
+};
+
+export const BUILDING_ORDER = ["mercado", "feira", "celeiro", "oficina", "quartel", "muralhas", "estabulos", "arsenal"];
+
+export function describeBuilding(building) {
+  const parts = [];
+  if (building.goldPerTurn) parts.push(`+${building.goldPerTurn} de ouro por turno`);
+  if (building.mpPerTurn) parts.push(`+${building.mpPerTurn} de mão de obra por turno`);
+  if (building.recruitGold < 1 || building.recruitMp < 1) {
+    const who = building.recruitTypes
+      ? building.recruitTypes.map((id) => TROOPS[id].name.toLowerCase()).join(" e ")
+      : "qualquer tropa";
+    const bits = [];
+    if (building.recruitGold < 1) bits.push(`${Math.round((1 - building.recruitGold) * 100)}% menos ouro`);
+    if (building.recruitMp < 1) bits.push(`${Math.round((1 - building.recruitMp) * 100)}% menos mão de obra`);
+    parts.push(`recrutar ${who} nesta província custa ${bits.join(" e ")}`);
+  }
+  if (building.defTaken < 1) {
+    parts.push(`quem defende esta província sofre ${Math.round((1 - building.defTaken) * 100)}% menos dano`);
+  }
+  if (building.cavDamage > 1) {
+    parts.push(`a cavalaria de quem controla a província causa ${Math.round((building.cavDamage - 1) * 100)}% mais dano em batalhas aqui`);
+  }
+  if (building.artDamage > 1) {
+    parts.push(`a artilharia de quem controla a província causa ${Math.round((building.artDamage - 1) * 100)}% mais dano em batalhas aqui`);
+  }
+  if (building.upkeep) parts.push(`manutenção de ${building.upkeep} de ouro por turno`);
+  return `${parts.join("; ")}.`;
+}
+
+export function whereLabel(kinds) {
+  return kinds.map((kind) => CITY_KINDS[kind]).join(", ");
+}
+
 export const POSITIONS = {
   retaguarda: { label: "Retaguarda", hint: "Artilharia e arqueiros disparam daqui, protegidos pela linha." },
   flancoE: { label: "Flanco esquerdo", hint: "Cavalaria ataca o flanco direito inimigo ou envolve a frente." },

@@ -364,7 +364,17 @@ p { margin: 0.35rem 0; }
 
 .map { touch-action: pan-y; user-select: none; }
 .token { cursor: grab; touch-action: none; }
-.token text { pointer-events: none; }
+.token text, .cap-star, .city-mark, .city-count { pointer-events: none; }
+.cities { display: grid; gap: 0.45rem; margin: 0.6rem 0; }
+.city-card, .slot, .catalog {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 0.45rem 0.55rem;
+  background: #fff;
+}
+.slots, .catalog .stack { display: grid; gap: 0.35rem; margin-top: 0.35rem; }
+.slot { display: grid; gap: 0.2rem; }
+.slot.empty { background: #f7f8fb; }
 .token-selected circle { stroke: #ffe14a; stroke-width: 4px; }
 .marquee {
   fill: rgba(0, 102, 204, 0.18);
