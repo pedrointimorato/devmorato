@@ -11,6 +11,9 @@ import {
   BORDER_ARMY_PROVINCE,
   BUILDINGS,
   CITY_RULES,
+  COMMAND_EFFECT,
+  COMMAND_RULES,
+  COMMAND_TRAITS,
   COUNTRIES,
   LOAN_RULES,
   COUNTRY_ORDER,
@@ -19,15 +22,24 @@ import {
   FOUNDED_NAME_POOL,
   MAP,
   MAP_ORDER,
+  MINISTER_EFFECT,
+  MINISTER_TRAITS,
+  MINISTRIES,
+  MINISTRY_ORDER,
+  OFFICER_NAMES,
   POSITIONS,
   RETREAT_PCT,
+  STARTER_COMMAND,
   START_RELATIONS,
   TERRAIN,
   TROOPS,
   capitalId,
+  describeCommandTrait,
+  describeMinisterTrait,
+  traitsForPost,
 } from "./data.js";
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 const COMBAT_SCALE = 4.5;
 const MANPOWER_CAP = 500;
 const LOG_CAP = 140;
@@ -89,12 +101,26 @@ export function createInitialState(playerId) {
     log: [],
     notices: [],
     lastReport: null,
-    seq: { army: 1, regiment: 1, offer: 1, city: 1 },
+    commanders: {},
+    ministers: {},
+    seq: { army: 1, regiment: 1, offer: 1, city: 1, officer: 1 },
   };
   for (const id of MAP_ORDER) ensureProvinceCities(state, id);
   for (const cid of COUNTRY_ORDER) setupCountryForces(state, cid);
+  ensureCommand(state);
   const eco = applyEconomy(state);
   const me = COUNTRIES[playerId].name;
+  const general = commandersOf(state, playerId).find((person) => person.rank === "general");
+  const army = general ? state.armies[general.armyId] : null;
+  if (general) {
+    pushLog(state, `${me} abre com ${officerTitle(general)} no comando de ${army ? army.name : "um exército"}.`);
+  }
+  const cabinetBits = MINISTRY_ORDER.map((post) => {
+    const minister = ministerOf(state, playerId, post);
+    const trait = minister ? MINISTER_TRAITS[minister.trait] : null;
+    return minister ? `${MINISTRIES[post].name}: ${minister.name} (${trait ? trait.name : "sem traço"})` : MINISTRIES[post].name;
+  }).join("; ");
+  pushLog(state, `O gabinete de ${me} toma posse. ${cabinetBits}.`);
   pushLog(
     state,
     `${me} abre o turno 1. Renda ${eco[playerId].gold} de ouro, manutenção ${eco[playerId].upkeep}, mão de obra ${eco[playerId].mp}.`,
@@ -124,7 +150,7 @@ function createArmy(state, owner, provinceId, role, name) {
   const id = `e${state.seq.army++}`;
   const label = name || `${country.armySeq}º Exército`;
   if (!name) country.armySeq += 1;
-  state.armies[id] = { id, name: label, owner, provinceId, role, moved: false };
+  state.armies[id] = { id, name: label, owner, provinceId, role, moved: false, quickstep: false };
   return state.armies[id];
 }
 
@@ -145,7 +171,7 @@ function addRegiment(state, army, type, position) {
 }
 
 export function isValidSave(data) {
-  if (!data || (data.version !== 1 && data.version !== SAVE_VERSION)) return false;
+  if (!data || (data.version !== 1 && data.version !== 2 && data.version !== SAVE_VERSION)) return false;
   if (!data.playerId || !COUNTRIES[data.playerId]) return false;
   if (!data.provinces || !data.countries || !data.armies || !data.regiments) return false;
   if (Object.keys(data.provinces).length !== MAP_ORDER.length) return false;
@@ -185,11 +211,12 @@ function ensureProvinceCities(state, pid) {
   }
 }
 
-/** Old saves from expansao-v1 gain cities and empty slots without discarding the match. */
+/** Old saves gain cities, loans, and — from version 3 — generais, marechais and ministros. */
 export function migrateSave(data) {
   if (!isValidSave(data)) return data;
-  if (!data.seq) data.seq = { army: 1, regiment: 1, offer: 1, city: 1 };
+  if (!data.seq) data.seq = { army: 1, regiment: 1, offer: 1, city: 1, officer: 1 };
   if (!data.seq.city) data.seq.city = 1;
+  if (!data.seq.officer) data.seq.officer = 1;
   for (const id of MAP_ORDER) ensureProvinceCities(data, id);
   let maxCity = data.seq.city;
   for (const id of MAP_ORDER) {
@@ -204,12 +231,412 @@ export function migrateSave(data) {
     if (typeof country.credit !== "number") country.credit = 0;
     if (typeof country.incomeMalus !== "number") country.incomeMalus = 0;
   }
+  for (const army of Object.values(data.armies || {})) {
+    if (typeof army.quickstep !== "boolean") army.quickstep = false;
+  }
+  const hadCommand = Object.keys(data.commanders || {}).length > 0 || Object.keys(data.ministers || {}).length > 0;
+  ensureCommand(data);
+  if (!hadCommand) {
+    pushLog(data, "As coroas passam a nomear generais e marechais.");
+    pushLog(data, "Os ministérios da Fazenda, da Guerra, das Relações Exteriores e do Interior tomam posse.");
+  }
   data.version = SAVE_VERSION;
   for (const cid of COUNTRY_ORDER) {
     if (data.countries[cid]?.eliminated) severCountry(data, cid);
   }
   settleProvinces(data, { log: false });
   return data;
+}
+
+function blankCabinet() {
+  return { fazenda: null, guerra: null, exterior: null, interior: null };
+}
+
+function blankBench() {
+  return { fazenda: [], guerra: [], exterior: [], interior: [] };
+}
+
+export function officerTitle(person) {
+  if (!person) return "";
+  const female = person.g === "f";
+  if (person.rank === "marechal") return female ? `a marechal ${person.name}` : `o marechal ${person.name}`;
+  if (person.rank === "general") return female ? `a general ${person.name}` : `o general ${person.name}`;
+  return female ? `a ministra ${person.name}` : `o ministro ${person.name}`;
+}
+
+export function officerTitleCap(person) {
+  const title = officerTitle(person);
+  return title ? title.charAt(0).toUpperCase() + title.slice(1) : "";
+}
+
+function usedNames(state, owner) {
+  const used = new Set();
+  for (const person of Object.values(state.commanders || {})) {
+    if (person.owner === owner) used.add(person.name);
+  }
+  for (const person of Object.values(state.ministers || {})) {
+    if (person.owner === owner) used.add(person.name);
+  }
+  const bench = state.countries[owner]?.bench || {};
+  for (const list of Object.values(bench)) {
+    for (const person of list || []) used.add(person.name);
+  }
+  return used;
+}
+
+function claimName(state, owner, avoid) {
+  const used = usedNames(state, owner);
+  if (avoid) used.add(avoid);
+  const start = Math.max(0, COUNTRY_ORDER.indexOf(owner)) * 4;
+  for (let i = 0; i < OFFICER_NAMES.length; i += 1) {
+    const entry = OFFICER_NAMES[(start + i) % OFFICER_NAMES.length];
+    if (!used.has(entry.name)) return entry;
+  }
+  return { name: `Pessoa ${state.seq.officer || 1}`, g: "m" };
+}
+
+function makeCommander(state, owner, rank, trait, entry) {
+  const id = `g${state.seq.officer++}`;
+  const person = {
+    id,
+    name: entry.name,
+    g: entry.g,
+    owner,
+    rank,
+    trait,
+    armyId: null,
+  };
+  state.commanders[id] = person;
+  return person;
+}
+
+function makeMinister(state, owner, post, entry) {
+  const id = `m${state.seq.officer++}`;
+  const person = {
+    id,
+    name: entry.name,
+    g: entry.g,
+    owner,
+    post,
+    trait: entry.trait,
+  };
+  state.ministers[id] = person;
+  return person;
+}
+
+export function commandersOf(state, countryId) {
+  return Object.values(state.commanders || {})
+    .filter((person) => person.owner === countryId)
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank === "marechal" ? -1 : 1;
+      return a.name.localeCompare(b.name, "pt");
+    });
+}
+
+export function commanderOfArmy(state, armyId) {
+  if (!armyId) return null;
+  return Object.values(state.commanders || {}).find((person) => person.armyId === armyId) || null;
+}
+
+export function marshalOf(state, countryId) {
+  return commandersOf(state, countryId).find((person) => person.rank === "marechal") || null;
+}
+
+export function ministerOf(state, countryId, post) {
+  const id = state.countries[countryId]?.cabinet?.[post];
+  return (id && state.ministers?.[id]) || null;
+}
+
+export function ministerTrait(state, countryId, post) {
+  return ministerOf(state, countryId, post)?.trait || null;
+}
+
+export function commandUpkeep(state, countryId) {
+  let pay = 0;
+  for (const person of commandersOf(state, countryId)) {
+    pay += person.rank === "marechal" ? COMMAND_RULES.marshalUpkeep : COMMAND_RULES.generalUpkeep;
+  }
+  for (const post of MINISTRY_ORDER) {
+    if (ministerOf(state, countryId, post)) pay += COMMAND_RULES.ministerUpkeep;
+  }
+  return pay;
+}
+
+export function commissionProvince(state, countryId) {
+  const cap = capitalId(countryId);
+  const open = (pid) => {
+    const province = state.provinces[pid];
+    return province && province.ownerId === countryId && !province.occupierId && !state.battles[pid];
+  };
+  if (open(cap)) return cap;
+  return provincesOwned(state, countryId).find(open) || null;
+}
+
+export function armyProfile(state, army) {
+  let deal = 1;
+  let take = 1;
+  let retreat = 1;
+  let wounded = 1;
+  let spare = false;
+  if (!army) return { deal, take, retreat, wounded, spare };
+  const marshal = marshalOf(state, army.owner);
+  const commander = commanderOfArmy(state, army.id);
+  if (marshal) {
+    if (marshal.trait === "ataque") deal *= COMMAND_EFFECT.marshalDeal;
+    if (marshal.trait === "defesa") take *= COMMAND_EFFECT.marshalTake;
+    if (marshal.trait === "moral") retreat *= COMMAND_EFFECT.marshalRetreat;
+    if (marshal.armyId === army.id) {
+      if (marshal.trait === "ataque") deal *= COMMAND_EFFECT.marshalPersonalDeal;
+      if (marshal.trait === "defesa") take *= COMMAND_EFFECT.marshalPersonalTake;
+      if (marshal.trait === "moral") {
+        retreat = COMMAND_EFFECT.marshalArmyRetreat;
+        wounded = COMMAND_EFFECT.woundedDeal;
+      }
+      if (marshal.trait === "marcha") spare = true;
+    }
+  }
+  if (commander && commander.rank === "general") {
+    if (commander.trait === "ataque") deal *= COMMAND_EFFECT.generalDeal;
+    if (commander.trait === "defesa") take *= COMMAND_EFFECT.generalTake;
+    if (commander.trait === "moral") {
+      retreat *= COMMAND_EFFECT.generalRetreat;
+      wounded = COMMAND_EFFECT.woundedDeal;
+    }
+    if (commander.trait === "marcha") spare = true;
+  }
+  retreat = Math.max(COMMAND_EFFECT.retreatFloor, retreat);
+  return { deal, take, retreat, wounded, spare };
+}
+
+function dealFactor(state, reg) {
+  const army = state.armies[reg.armyId];
+  if (!army) return 1;
+  const profile = armyProfile(state, army);
+  if (profile.wounded > 1 && reg.hp > 0 && reg.hp < reg.maxHp * COMMAND_EFFECT.woundedLine) {
+    return profile.deal * profile.wounded;
+  }
+  return profile.deal;
+}
+
+function takeFactor(state, reg) {
+  const army = state.armies[reg.armyId];
+  return army ? armyProfile(state, army).take : 1;
+}
+
+function commandChronicle(state, regs) {
+  const parts = [];
+  const seen = new Set();
+  const countries = new Set();
+  for (const reg of regs) {
+    const army = state.armies[reg.armyId];
+    if (!army) continue;
+    countries.add(army.owner);
+    const commander = commanderOfArmy(state, army.id);
+    if (!commander || seen.has(commander.id)) continue;
+    seen.add(commander.id);
+    parts.push(`${officerTitleCap(commander)}, de ${COUNTRIES[army.owner].name}, comanda ${army.name}`);
+  }
+  for (const cid of countries) {
+    const marshal = marshalOf(state, cid);
+    if (!marshal || seen.has(marshal.id)) continue;
+    seen.add(marshal.id);
+    parts.push(`${officerTitleCap(marshal)} pesa sobre os exércitos de ${COUNTRIES[cid].name}`);
+  }
+  return parts.length ? `No comando: ${parts.join("; ")}.` : "";
+}
+
+function fieldArmyAtCapital(state, countryId) {
+  const cap = capitalId(countryId);
+  return Object.values(state.armies).find((army) => army.owner === countryId && army.provinceId === cap && army.role === "campo") || null;
+}
+
+function refillBench(state, countryId, post, avoid) {
+  const country = state.countries[countryId];
+  const seated = ministerOf(state, countryId, post);
+  country.bench[post] = [];
+  const options = traitsForPost(post).filter((trait) => trait.id !== seated?.trait);
+  for (const trait of options) {
+    const entry = claimName(state, countryId, avoid);
+    country.bench[post].push({ name: entry.name, g: entry.g, trait: trait.id });
+  }
+}
+
+function installCabinet(state, countryId) {
+  const country = state.countries[countryId];
+  const starter = STARTER_COMMAND[countryId];
+  country.cabinet = blankCabinet();
+  country.bench = blankBench();
+  for (const post of MINISTRY_ORDER) {
+    const entry = { ...claimName(state, countryId), trait: starter.cabinet[post] };
+    const person = makeMinister(state, countryId, post, entry);
+    country.cabinet[post] = person.id;
+  }
+  for (const post of MINISTRY_ORDER) refillBench(state, countryId, post);
+}
+
+function installGeneral(state, countryId) {
+  const starter = STARTER_COMMAND[countryId];
+  const person = makeCommander(state, countryId, "general", starter.trait, claimName(state, countryId));
+  const army = fieldArmyAtCapital(state, countryId)
+    || Object.values(state.armies).find((item) => item.owner === countryId && item.role === "campo")
+    || Object.values(state.armies).find((item) => item.owner === countryId);
+  if (army && !commanderOfArmy(state, army.id)) person.armyId = army.id;
+  return person;
+}
+
+function ensureCommand(state) {
+  if (!state.commanders) state.commanders = {};
+  if (!state.ministers) state.ministers = {};
+  if (!state.seq) state.seq = { army: 1, regiment: 1, offer: 1, city: 1, officer: 1 };
+  if (!state.seq.officer) state.seq.officer = 1;
+  for (const cid of COUNTRY_ORDER) {
+    const country = state.countries[cid];
+    if (!country || country.eliminated) continue;
+    if (!country.cabinet) country.cabinet = blankCabinet();
+    if (!country.bench) country.bench = blankBench();
+    for (const post of MINISTRY_ORDER) {
+      if (!Array.isArray(country.bench[post])) country.bench[post] = [];
+      if (country.cabinet[post] === undefined) country.cabinet[post] = null;
+    }
+    const hasMinister = Object.values(state.ministers).some((person) => person.owner === cid);
+    if (!hasMinister) installCabinet(state, cid);
+    else {
+      for (const post of MINISTRY_ORDER) {
+        if (country.cabinet[post] && !state.ministers[country.cabinet[post]]) country.cabinet[post] = null;
+        if (!country.bench[post].length && country.cabinet[post]) refillBench(state, cid, post);
+      }
+    }
+    const hasCommander = Object.values(state.commanders).some((person) => person.owner === cid);
+    if (!hasCommander) installGeneral(state, cid);
+  }
+  for (const person of Object.values(state.commanders)) {
+    if (person.armyId && !state.armies[person.armyId]) person.armyId = null;
+  }
+}
+
+function spendCommand(country, gold, mp) {
+  if (country.gold < gold) return fail(`Faltam ${gold - country.gold} de ouro.`);
+  if (country.manpower < mp) return fail(`Faltam ${mp - country.manpower} de mão de obra.`);
+  country.gold -= gold;
+  country.manpower -= mp;
+  return null;
+}
+
+export function appointGeneral(state, countryId, trait) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  if (!COMMAND_TRAITS[trait]) return fail("Pendor desconhecido.");
+  const country = state.countries[countryId];
+  if (!country || country.eliminated) return fail("Esse país não existe mais.");
+  const generals = commandersOf(state, countryId).filter((person) => person.rank === "general");
+  if (generals.length >= COMMAND_RULES.maxGenerals) {
+    return fail(`Já há ${COMMAND_RULES.maxGenerals} generais. Dispense um ou promova a marechal.`);
+  }
+  const provinceId = commissionProvince(state, countryId);
+  if (!provinceId) return fail("Nenhuma província sua está livre de ocupação e de batalha.");
+  const broke = spendCommand(country, COMMAND_RULES.generalGold, COMMAND_RULES.generalMp);
+  if (broke) return broke;
+  const person = makeCommander(state, countryId, "general", trait, claimName(state, countryId));
+  const msg = `${COUNTRIES[countryId].name} nomeou ${officerTitle(person)} em ${MAP[provinceId].name}, com pendor de ${COMMAND_TRAITS[trait].name.toLowerCase()}. ${describeCommandTrait(trait, "general")}`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function appointMarshal(state, countryId, trait) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  if (!COMMAND_TRAITS[trait]) return fail("Pendor desconhecido.");
+  const country = state.countries[countryId];
+  if (!country || country.eliminated) return fail("Esse país não existe mais.");
+  if (marshalOf(state, countryId)) return fail("Já há um marechal. Só cabe um.");
+  const provinceId = commissionProvince(state, countryId);
+  if (!provinceId) return fail("Nenhuma província sua está livre de ocupação e de batalha.");
+  const broke = spendCommand(country, COMMAND_RULES.marshalGold, COMMAND_RULES.marshalMp);
+  if (broke) return broke;
+  const person = makeCommander(state, countryId, "marechal", trait, claimName(state, countryId));
+  const msg = `${COUNTRIES[countryId].name} nomeou ${officerTitle(person)} em ${MAP[provinceId].name}. ${describeCommandTrait(trait, "marechal")}`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function promoteMarshal(state, countryId, commanderId) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  const country = state.countries[countryId];
+  const person = state.commanders?.[commanderId];
+  if (!person || person.owner !== countryId) return fail("General não encontrado.");
+  if (person.rank !== "general") return fail("Só um general pode ser promovido.");
+  if (marshalOf(state, countryId)) return fail("Já há um marechal. Só cabe um.");
+  const broke = spendCommand(country, COMMAND_RULES.promoteGold, COMMAND_RULES.promoteMp);
+  if (broke) return broke;
+  const before = officerTitle(person);
+  person.rank = "marechal";
+  const verb = person.g === "f" ? "foi promovida" : "foi promovido";
+  const msg = `${before.charAt(0).toUpperCase()}${before.slice(1)} ${verb} a marechal. ${describeCommandTrait(person.trait, "marechal")}`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function assignCommander(state, countryId, commanderId, armyId) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  const person = state.commanders?.[commanderId];
+  if (!person || person.owner !== countryId) return fail("Comandante não encontrado.");
+  if (!armyId) {
+    if (!person.armyId) return fail(`${officerTitleCap(person)} já está sem exército.`);
+    const previous = state.armies[person.armyId];
+    person.armyId = null;
+    const msg = `${officerTitleCap(person)} deixou ${previous ? previous.name : "o exército"} e aguarda outro comando.`;
+    pushLog(state, msg);
+    return ok(msg);
+  }
+  const army = state.armies[armyId];
+  if (!army || army.owner !== countryId) return fail("Esse exército não é seu.");
+  if (person.armyId === armyId) return fail(`${officerTitleCap(person)} já comanda ${army.name}.`);
+  const other = commanderOfArmy(state, armyId);
+  if (other) return fail(`${army.name} já está com ${officerTitle(other)}. Destitua esse comando antes.`);
+  const left = person.armyId ? state.armies[person.armyId] : null;
+  person.armyId = armyId;
+  const from = left ? ` Saiu de ${left.name}.` : "";
+  const msg = `${officerTitleCap(person)} assumiu ${army.name}.${from} ${describeCommandTrait(person.trait, person.rank)}`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function dismissCommander(state, countryId, commanderId) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  const person = state.commanders?.[commanderId];
+  if (!person || person.owner !== countryId) return fail("Comandante não encontrado.");
+  delete state.commanders[commanderId];
+  const msg = `${officerTitleCap(person)} foi ${person.g === "f" ? "dispensada" : "dispensado"} do serviço de ${COUNTRIES[countryId].name}.`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+export function appointMinister(state, countryId, post, benchIndex) {
+  if (state.phase !== "play") return fail("A partida já acabou.");
+  if (!MINISTRIES[post]) return fail("Pasta desconhecida.");
+  const country = state.countries[countryId];
+  if (!country || country.eliminated) return fail("Esse país não existe mais.");
+  const pick = country.bench?.[post]?.[benchIndex];
+  if (!pick || !MINISTER_TRAITS[pick.trait]) return fail("Não há esse nome para a pasta.");
+  if (country.gold < COMMAND_RULES.ministerGold) return fail(`Trocar o ministro custa ${COMMAND_RULES.ministerGold} de ouro.`);
+  const previous = ministerOf(state, countryId, post);
+  country.gold -= COMMAND_RULES.ministerGold;
+  if (previous) delete state.ministers[previous.id];
+  const person = makeMinister(state, countryId, post, pick);
+  country.cabinet[post] = person.id;
+  refillBench(state, countryId, post, previous?.name);
+  const verb = previous
+    ? `${COUNTRIES[countryId].name} substituiu ${officerTitle(previous)} por ${officerTitle(person)} na pasta ${MINISTRIES[post].pasta}.`
+    : `${COUNTRIES[countryId].name} empossou ${officerTitle(person)} na pasta ${MINISTRIES[post].pasta}.`;
+  const msg = `${verb} ${describeMinisterTrait(person.trait)}`;
+  pushLog(state, msg);
+  return ok(msg);
+}
+
+function unassignCommander(state, armyId, message) {
+  for (const person of Object.values(state.commanders || {})) {
+    if (person.armyId !== armyId) continue;
+    person.armyId = null;
+    if (message) pushLog(state, typeof message === "function" ? message(person) : message);
+  }
 }
 
 export function loanCapacity(state, countryId) {
@@ -221,7 +648,8 @@ export function loanQuote(state, countryId, offerId) {
   const offer = LOAN_RULES.offers.find((item) => item.id === offerId);
   if (!offer) return null;
   const credit = state.countries[countryId]?.credit || 0;
-  const rate = offer.rate + (credit >= 1 ? LOAN_RULES.badCreditRate : 0);
+  let rate = offer.rate + (credit >= 1 ? LOAN_RULES.badCreditRate : 0);
+  if (ministerTrait(state, countryId, "fazenda") === "tesoureiro") rate = Math.max(0.01, rate - MINISTER_EFFECT.loanRate);
   const amount = Math.max(20, Math.round(loanCapacity(state, countryId) * offer.share));
   const interest = Math.round(amount * rate);
   const total = amount + interest;
@@ -387,7 +815,28 @@ export function recruitCost(state, countryId, provinceId, type) {
       mp *= building.recruitMp;
     }
   }
+  const guerra = ministerTrait(state, countryId, "guerra");
+  if (guerra === "intendente") mp *= MINISTER_EFFECT.recruitMp;
+  if (guerra === "armeiro") gold *= MINISTER_EFFECT.recruitGold;
   return { gold: Math.max(1, Math.round(gold)), mp: Math.max(0, Math.round(mp)) };
+}
+
+export function foundQuote(state, countryId) {
+  let gold = CITY_RULES.foundGold;
+  if (ministerTrait(state, countryId, "interior") === "povoador") gold = Math.max(0, gold - MINISTER_EFFECT.foundDiscount);
+  return { gold, mp: CITY_RULES.foundMp };
+}
+
+export function buildQuote(state, countryId, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return { gold: 0, mp: 0, turns: 0 };
+  let gold = building.gold;
+  let turns = building.turns;
+  if (ministerTrait(state, countryId, "interior") === "construtor") {
+    gold = Math.round(gold * MINISTER_EFFECT.buildGold);
+    if (turns > 1) turns -= 1;
+  }
+  return { gold, mp: building.mp, turns };
 }
 
 export function foundCity(state, countryId, pid) {
@@ -398,13 +847,14 @@ export function foundCity(state, countryId, pid) {
   const founded = province.cities.filter((city) => city.kind === "founded");
   if (founded.length >= CITY_RULES.maxFounded) return fail(`Esta província já tem ${CITY_RULES.maxFounded} cidades fundadas.`);
   const country = state.countries[countryId];
-  if (country.gold < CITY_RULES.foundGold) return fail(`Fundar custa ${CITY_RULES.foundGold} de ouro.`);
-  if (country.manpower < CITY_RULES.foundMp) return fail(`Fundar custa ${CITY_RULES.foundMp} de mão de obra.`);
+  const quote = foundQuote(state, countryId);
+  if (country.gold < quote.gold) return fail(`Fundar custa ${quote.gold} de ouro.`);
+  if (country.manpower < quote.mp) return fail(`Fundar custa ${quote.mp} de mão de obra.`);
   const used = new Set(province.cities.map((city) => city.name));
   let name = FOUNDED_NAME_POOL.find((candidate) => !used.has(candidate));
   if (!name) name = `Povoado ${founded.length + 1}`;
-  country.gold -= CITY_RULES.foundGold;
-  country.manpower -= CITY_RULES.foundMp;
+  country.gold -= quote.gold;
+  country.manpower -= quote.mp;
   const city = makeCity(state, name, "founded");
   province.cities.push(city);
   const msg = `${COUNTRIES[countryId].name} fundou ${name} em ${MAP[pid].name}.`;
@@ -426,15 +876,16 @@ export function startBuilding(state, countryId, pid, cityId, buildingId) {
   const index = city.slots.findIndex((slot) => !slot);
   if (index < 0) return fail(`${city.name} não tem terreno livre.`);
   const country = state.countries[countryId];
-  if (country.gold < building.gold) return fail(`Ouro insuficiente para ${building.name} (custa ${building.gold}).`);
-  if (country.manpower < building.mp) return fail(`Mão de obra insuficiente para ${building.name} (custa ${building.mp}).`);
-  country.gold -= building.gold;
-  country.manpower -= building.mp;
-  city.slots[index] = { buildingId, remaining: building.turns };
-  const msg = building.turns <= 0
+  const quote = buildQuote(state, countryId, buildingId);
+  if (country.gold < quote.gold) return fail(`Ouro insuficiente para ${building.name} (custa ${quote.gold}).`);
+  if (country.manpower < quote.mp) return fail(`Mão de obra insuficiente para ${building.name} (custa ${quote.mp}).`);
+  country.gold -= quote.gold;
+  country.manpower -= quote.mp;
+  city.slots[index] = { buildingId, remaining: quote.turns };
+  const msg = quote.turns <= 0
     ? `${building.name} ficou pronta em ${city.name}.`
-    : `Começou a obra de ${building.name} em ${city.name}. Fica pronta em ${building.turns} turno${building.turns > 1 ? "s" : ""}.`;
-  if (building.turns <= 0) pushLog(state, msg);
+    : `Começou a obra de ${building.name} em ${city.name}. Fica pronta em ${quote.turns} turno${quote.turns > 1 ? "s" : ""}.`;
+  if (quote.turns <= 0) pushLog(state, msg);
   else if (countryId === state.playerId) pushLog(state, msg);
   return ok(msg);
 }
@@ -504,7 +955,7 @@ function countryLives(state, id) {
 function severCountry(state, cid) {
   if (!state.countries[cid]) return;
   for (const id of Object.keys(state.armies || {})) {
-    if (state.armies[id].owner === cid) removeArmy(state, id);
+    if (state.armies[id].owner === cid) removeArmy(state, id, true);
   }
   for (const pid of Object.keys(state.battles || {})) {
     const battle = state.battles[pid];
@@ -523,7 +974,15 @@ function severCountry(state, cid) {
   state.countries[cid].wars = [];
   state.countries[cid].naps = [];
   state.countries[cid].allies = [];
-  if (Array.isArray(state.offers)) state.offers = state.offers.filter((offer) => offer.from !== cid && offer.to !== cid);
+  if (Array.isArray(state.offers))   state.offers = state.offers.filter((offer) => offer.from !== cid && offer.to !== cid);
+  for (const id of Object.keys(state.commanders || {})) {
+    if (state.commanders[id].owner === cid) delete state.commanders[id];
+  }
+  for (const id of Object.keys(state.ministers || {})) {
+    if (state.ministers[id].owner === cid) delete state.ministers[id];
+  }
+  state.countries[cid].cabinet = blankCabinet();
+  state.countries[cid].bench = blankBench();
   if (state.warSince) {
     for (const key of Object.keys(state.warSince)) {
       if (key.split("|").includes(cid)) delete state.warSince[key];
@@ -650,6 +1109,7 @@ export function provinceYield(state, countryId, pid) {
     if (city.kind === "founded") {
       gold += CITY_RULES.foundedGold;
       mp += CITY_RULES.foundedMp;
+      if (ministerTrait(state, countryId, "interior") === "povoador") mp += MINISTER_EFFECT.foundedMp;
     }
     for (const slot of city.slots || []) {
       if (!slot || slot.remaining > 0) continue;
@@ -682,10 +1142,16 @@ export function production(state, countryId) {
     gold = Math.round(gold * LOAN_RULES.incomeMalusFactor);
     mp = Math.round(mp * LOAN_RULES.incomeMalusFactor);
   }
+  if (ministerTrait(state, countryId, "fazenda") === "arrecadador") gold *= MINISTER_EFFECT.goldIncome;
+  if (ministerTrait(state, countryId, "interior") === "administrador") mp *= MINISTER_EFFECT.mpIncome;
+  let troopUpkeep = 0;
   for (const r of Object.values(state.regiments)) {
     const army = state.armies[r.armyId];
-    if (army && army.owner === countryId) upkeep += TROOPS[r.type].upkeep;
+    if (army && army.owner === countryId) troopUpkeep += TROOPS[r.type].upkeep;
   }
+  if (marshalOf(state, countryId)?.trait === "marcha") troopUpkeep = Math.round(troopUpkeep * COMMAND_EFFECT.marshalUpkeep);
+  if (ministerTrait(state, countryId, "fazenda") === "poupador") troopUpkeep = Math.round(troopUpkeep * MINISTER_EFFECT.upkeep);
+  upkeep += troopUpkeep + commandUpkeep(state, countryId);
   return { gold: Math.round(gold), mp: Math.round(mp), upkeep, netGold: Math.round(gold) - upkeep };
 }
 
@@ -714,7 +1180,8 @@ function healArmies(state) {
     if (!army || state.battles[army.provinceId]) continue;
     const ctrl = controllerId(state, army.provinceId);
     if (ctrl !== army.owner && !allied(state, army.owner, ctrl)) continue;
-    r.hp = Math.min(r.maxHp, r.hp + 8);
+    const bonus = ministerTrait(state, army.owner, "guerra") === "logistico" ? MINISTER_EFFECT.healBonus : 0;
+    r.hp = Math.min(r.maxHp, r.hp + 8 + bonus);
   }
 }
 
@@ -730,6 +1197,11 @@ function driftRelations(state) {
       else if (state.countries[a].naps.includes(b)) delta = 1;
       else if (countriesAdjacent(state, a, b)) delta = -1;
       else delta = 1;
+      if (!atWar(state, a, b)) {
+        const close = allied(state, a, b) || state.countries[a].naps.includes(b) || countriesAdjacent(state, a, b);
+        const conciliator = ministerTrait(state, a, "exterior") === "conciliador" || ministerTrait(state, b, "exterior") === "conciliador";
+        if (close && conciliator) delta += MINISTER_EFFECT.relation;
+      }
       if (delta) addRelation(state, a, b, delta);
     }
   }
@@ -776,7 +1248,7 @@ function enemyHpIn(state, pid, countryId) {
 }
 
 export function moveDestinations(state, army) {
-  if (!army || army.moved) return [];
+  if (!army || (army.moved && !army.quickstep)) return [];
   if (state.battles[army.provinceId] && sideOf(state, army.owner, state.battles[army.provinceId])) return [];
   return MAP[army.provinceId].neighbors.filter((id) => {
     if (!canEnter(state, army.owner, id)) return false;
@@ -891,7 +1363,8 @@ export function splitArmy(state, countryId, armyId, regimentIds) {
   if (chosen.length >= all.length) return fail("Deixe ao menos uma tropa no exército original.");
   const fresh = createArmy(state, countryId, army.provinceId, "campo", null);
   fresh.name = `Destacamento ${state.countries[countryId].armySeq - 1}`;
-  fresh.moved = army.moved;
+  fresh.moved = army.moved || !!army.quickstep;
+  fresh.quickstep = false;
   for (const r of chosen) r.armyId = fresh.id;
   const msg = `${fresh.name} separado de ${army.name} em ${MAP[army.provinceId].name}.`;
   pushLog(state, msg);
@@ -905,7 +1378,8 @@ export function mergeArmies(state, countryId, intoArmyId) {
   if (!others.length) return fail("Não há outro exército seu aqui para unir.");
   for (const other of others) {
     for (const r of regimentsOfArmy(state, other.id)) r.armyId = into.id;
-    if (other.moved) into.moved = true;
+    foldMarch(into, other);
+    unassignCommander(state, other.id, (person) => `${officerTitleCap(person)} deixou ${other.name} quando os exércitos se uniram e aguarda outro comando.`);
     delete state.armies[other.id];
   }
   const msg = `Exércitos unidos em ${into.name}.`;
@@ -923,7 +1397,8 @@ export function absorbArmies(state, countryId, intoId, fromIds) {
     const army = state.armies[id];
     if (!army || army.owner !== countryId || army.provinceId !== into.provinceId) continue;
     for (const regiment of regimentsOfArmy(state, id)) regiment.armyId = into.id;
-    if (army.moved) into.moved = true;
+    foldMarch(into, army);
+    unassignCommander(state, id, (person) => `${officerTitleCap(person)} deixou ${army.name} quando os exércitos se uniram e aguarda outro comando.`);
     delete state.armies[id];
     n += 1;
   }
@@ -933,7 +1408,22 @@ export function absorbArmies(state, countryId, intoId, fromIds) {
   return ok(msg);
 }
 
-function removeArmy(state, armyId) {
+function foldMarch(into, other) {
+  if (!other) return;
+  if ((other.moved && !other.quickstep) || ((other.moved || other.quickstep) && !into.quickstep)) {
+    into.moved = true;
+    into.quickstep = false;
+  }
+}
+
+function removeArmy(state, armyId, silent = false) {
+  if (silent) {
+    for (const person of Object.values(state.commanders || {})) {
+      if (person.armyId === armyId) person.armyId = null;
+    }
+  } else {
+    unassignCommander(state, armyId, (person) => `${officerTitleCap(person)} perdeu ${state.armies[armyId]?.name || "o exército"} e ficou sem comando.`);
+  }
   for (const [rid, r] of Object.entries(state.regiments)) {
     if (r.armyId === armyId) delete state.regiments[rid];
   }
@@ -946,7 +1436,10 @@ function reap(state) {
   }
   const used = new Set(Object.values(state.regiments).map((r) => r.armyId));
   for (const id of Object.keys(state.armies)) {
-    if (!used.has(id)) delete state.armies[id];
+    if (used.has(id)) continue;
+    const army = state.armies[id];
+    unassignCommander(state, id, (person) => `${officerTitleCap(person)} sobreviveu à destruição de ${army?.name || "um exército"} e ficou sem exército.`);
+    delete state.armies[id];
   }
 }
 
@@ -954,7 +1447,8 @@ export function moveArmy(state, countryId, armyId, destId, opts = {}) {
   if (state.phase !== "play") return fail("A partida já acabou.");
   const army = state.armies[armyId];
   if (!army || army.owner !== countryId) return fail("Exército inválido.");
-  if (army.moved) return fail(`${army.name} já marchou neste turno.`);
+  const secondMarch = !!(army.quickstep && !army.moved);
+  if (army.moved && !army.quickstep) return fail(`${army.name} já marchou neste turno.`);
   const origin = army.provinceId;
   if (state.battles[origin] && sideOf(state, countryId, state.battles[origin])) {
     return fail("No meio da batalha a saída é a retirada, com baixas.");
@@ -968,14 +1462,27 @@ export function moveArmy(state, countryId, armyId, destId, opts = {}) {
     return fail("Há uma batalha de outros países nessa província.");
   }
   army.provinceId = destId;
-  army.moved = true;
   const readyTurn = opts.readyTurn ?? state.turn;
   const contact = syncContact(state, destId, readyTurn, countryId);
+  const peaceful = !contact.started && !contact.taken && !state.battles[destId];
+  const profile = armyProfile(state, army);
+  const commander = commanderOfArmy(state, army.id);
+  if (!secondMarch && peaceful && profile.spare) {
+    army.moved = false;
+    army.quickstep = true;
+  } else {
+    army.moved = true;
+    army.quickstep = false;
+  }
   if (!opts.quiet || contact.started || contact.taken) {
     const verb = contact.started ? "iniciou batalha em" : contact.taken ? "ocupou" : `marchou de ${MAP[origin].name} para`;
-    pushLog(state, `${army.name} de ${COUNTRIES[countryId].name} ${verb} ${MAP[destId].name}.`);
+    const com = commander ? `, com ${officerTitle(commander)},` : "";
+    pushLog(state, `${army.name} de ${COUNTRIES[countryId].name}${com} ${verb} ${MAP[destId].name}.`);
   }
-  return ok(`${army.name} foi para ${MAP[destId].name}.`);
+  if (!opts.quiet && army.quickstep && !army.moved && commander) {
+    pushLog(state, `${officerTitleCap(commander)} abre uma segunda marcha para ${army.name} neste turno.`);
+  }
+  return ok(army.quickstep && !army.moved ? `${army.name} foi para ${MAP[destId].name} e ainda pode marchar.` : `${army.name} foi para ${MAP[destId].name}.`);
 }
 
 function syncContact(state, pid, readyTurn, preferredAttacker) {
@@ -1132,8 +1639,9 @@ export function retreatArmy(state, countryId, armyId, destId) {
   }
   let lost = 0;
   let destroyed = 0;
+  const retreatProfile = armyProfile(state, army);
   for (const r of regimentsOfArmy(state, armyId)) {
-    const pct = RETREAT_PCT[r.position] ?? 0.15;
+    const pct = (RETREAT_PCT[r.position] ?? 0.15) * retreatProfile.retreat;
     const dmg = Math.max(1, Math.round(r.hp * pct));
     lost += Math.min(r.hp, dmg);
     r.hp -= dmg;
@@ -1149,8 +1657,11 @@ export function retreatArmy(state, countryId, armyId, destId) {
   }
   survived.provinceId = destId;
   survived.moved = true;
+  survived.quickstep = false;
   afterRetreat(state, origin);
-  const msg = `${survived.name} recuou para ${MAP[destId].name} e perdeu ${lost} de vida no desengajamento${destroyed ? ` (${destroyed} tropa${destroyed > 1 ? "s" : ""} destruída${destroyed > 1 ? "s" : ""})` : ""}.`;
+  const moral = retreatProfile.retreat < 0.999 ? " A moral do comando segurou parte da tropa." : "";
+  const com = commanderOfArmy(state, survived.id) ? `, com ${officerTitle(commanderOfArmy(state, survived.id))},` : "";
+  const msg = `${survived.name}${com} recuou para ${MAP[destId].name} e perdeu ${lost} de vida no desengajamento${destroyed ? ` (${destroyed} tropa${destroyed > 1 ? "s" : ""} destruída${destroyed > 1 ? "s" : ""})` : ""}.${moral}`;
   pushLog(state, msg);
   return ok(msg);
 }
@@ -1190,6 +1701,7 @@ function strike(regs, bucket, targets, ctx) {
     let mult = bucketMult(r, bucket, ctx.envelop);
     if (r.type === "cavalaria") mult *= ctx.terrain.cavMod;
     if (ctx.unitMult) mult *= ctx.unitMult(r);
+    if (ctx.state) mult *= dealFactor(ctx.state, r);
     const hpF = Math.max(0.35, r.hp / r.maxHp);
     power += r.atk * COMBAT_SCALE * hpF * mult;
   }
@@ -1203,6 +1715,7 @@ function strike(regs, bucket, targets, ctx) {
     const mit = 14 / (14 + t.def);
     let dmg = share * mit * shield * terr;
     if (t.position === "guarnicao" && ctx.againstDefender) dmg *= 0.85;
+    if (ctx.state) dmg *= takeFactor(ctx.state, t);
     dmg = Math.round(dmg);
     if (dmg <= 0) continue;
     const applied = Math.min(t.hp, dmg);
@@ -1227,7 +1740,7 @@ function bucketMult(reg, bucket, envelop) {
   return 0;
 }
 
-function rangedVolley(regs, enemyGroups, terrain, unitMult = () => 1) {
+function rangedVolley(state, regs, enemyGroups, terrain, unitMult = () => 1) {
   const shooters = regs.filter((r) => r.hp > 0 && (r.type === "arqueiros" || r.type === "artilharia"));
   if (!shooters.length) return 0;
   const open = !protectedLine(enemyGroups);
@@ -1246,7 +1759,7 @@ function rangedVolley(regs, enemyGroups, terrain, unitMult = () => 1) {
     let mult = r.type === "artilharia" ? (backRank ? 1.6 : 0.5) : (backRank ? 1.35 : 0.55);
     if (r.type === "cavalaria") mult *= terrain.cavMod;
     const hpF = Math.max(0.35, r.hp / r.maxHp);
-    let power = r.atk * COMBAT_SCALE * hpF * mult * unitMult(r);
+    let power = r.atk * COMBAT_SCALE * hpF * mult * unitMult(r) * dealFactor(state, r);
     let targets = r.type === "artilharia" ? preferArt : preferArc;
     if (!targets.length) targets = back;
     if (!targets.length) targets = enemyGroups.guarnicao;
@@ -1256,7 +1769,7 @@ function rangedVolley(regs, enemyGroups, terrain, unitMult = () => 1) {
     const share = power / livingTargets.length;
     for (const t of livingTargets) {
       const mit = 14 / (14 + t.def);
-      const dmg = Math.round(share * mit);
+      const dmg = Math.round(share * mit * takeFactor(state, t));
       if (dmg <= 0) continue;
       const applied = Math.min(t.hp, dmg);
       t.hp -= applied;
@@ -1308,16 +1821,16 @@ export function resolveBattleRound(state, pid) {
     if (reg.type === "artilharia") return cityMods.art;
     return 1;
   };
-  const rangedAtk = rangedVolley(atkRegs, dg, terrain, unitMult);
-  const rangedDef = rangedVolley(defRegs, ag, terrain, unitMult);
+  const rangedAtk = rangedVolley(state, atkRegs, dg, terrain, unitMult);
+  const rangedDef = rangedVolley(state, defRegs, ag, terrain, unitMult);
   if (rangedAtk) lines.push(`Bombardeio atacante: ${rangedAtk} de dano.`);
   if (rangedDef) lines.push(`Bombardeio defensor: ${rangedDef} de dano.`);
   if (cityMods.defTaken < 1 && cityMods.controller === battle.defenderId) lines.push("As muralhas da cidade reduziram o dano de quem defende.");
   if (cityMods.cav > 1) lines.push("Os estábulos impulsionaram a cavalaria de quem controla a província.");
   if (cityMods.art > 1) lines.push("O arsenal impulsionou a artilharia de quem controla a província.");
 
-  const ctxAtk = { terrain, envelop: false, againstDefender: true, garrisonShield: defShield, bonus: 1, unitMult, wall: cityMods.controller === battle.defenderId ? cityMods.defTaken : 1 };
-  const ctxDef = { terrain, envelop: false, againstDefender: false, garrisonShield: atkShield, bonus: 1, unitMult, wall: 1 };
+  const ctxAtk = { state, terrain, envelop: false, againstDefender: true, garrisonShield: defShield, bonus: 1, unitMult, wall: cityMods.controller === battle.defenderId ? cityMods.defTaken : 1 };
+  const ctxDef = { state, terrain, envelop: false, againstDefender: false, garrisonShield: atkShield, bonus: 1, unitMult, wall: 1 };
 
   let flankDmg = 0;
   const flankPairs = [
@@ -1366,6 +1879,7 @@ export function resolveBattleRound(state, pid) {
   if (garAtk + garDef) lines.push(`Guarnição no combate: ${garAtk + garDef} de dano.`);
 
   const deadBefore = countLivingTypes([...atkRegs, ...defRegs].filter((r) => r.hp <= 0));
+  const command = commandChronicle(state, [...atkRegs, ...defRegs]);
   reap(state);
   const fallen = Object.entries(deadBefore)
     .map(([type, n]) => `${n} ${TROOPS[type].name.toLowerCase()}`)
@@ -1376,6 +1890,7 @@ export function resolveBattleRound(state, pid) {
   const defLeft = regsForSide(state, pid, battle, "def");
 
   if (!lines.length) lines.push("As linhas se observam e trocam pouco dano.");
+  if (command) lines.push(command);
   const summary = `Rodada ${round} em ${MAP[pid].name}: ${lines.join(" ")}`;
   battle.log.push(summary);
   state.lastReport = { provinceId: pid, province: MAP[pid].name, lines: battle.log.slice(-4) };
@@ -1487,6 +2002,9 @@ function aiAccepts(state, aiId, otherId, kind) {
   const aiStr = countryStrength(state, aiId);
   const otherStr = countryStrength(state, otherId);
   const score = warScore(state, otherId, aiId);
+  const ease = ministerTrait(state, otherId, "exterior") === "emissario";
+  const napMin = ease ? MINISTER_EFFECT.napRelation : 8;
+  const allyMin = ease ? MINISTER_EFFECT.allianceRelation : 38;
   if (kind === "peace-branca" || kind === "peace-cessoes") {
     if (!atWar(state, aiId, otherId)) return { yes: false, reason: "Não há guerra para encerrar." };
     if (kind === "peace-branca") {
@@ -1505,12 +2023,12 @@ function aiAccepts(state, aiId, otherId, kind) {
   if (kind === "nap") {
     if (allied(state, aiId, otherId)) return { yes: false, reason: "Uma aliança já cobre isso." };
     if (state.countries[aiId].naps.includes(otherId)) return { yes: false, reason: "O pacto já existe." };
-    if (rel >= 8 || otherStr > aiStr * 1.35) return { yes: true, reason: `${COUNTRIES[aiId].name} aceitou o pacto de não agressão.` };
+    if (rel >= napMin || otherStr > aiStr * 1.35) return { yes: true, reason: `${COUNTRIES[aiId].name} aceitou o pacto de não agressão.` };
     return { yes: false, reason: `${COUNTRIES[aiId].name} recusou o pacto. Relação ${rel}, ainda fria.` };
   }
   if (kind === "alliance") {
     if (allied(state, aiId, otherId)) return { yes: false, reason: "Vocês já são aliados." };
-    if (rel < 38) return { yes: false, reason: `${COUNTRIES[aiId].name} recusou a aliança. Relação ${rel}; precisa de pelo menos 38.` };
+    if (rel < allyMin) return { yes: false, reason: `${COUNTRIES[aiId].name} recusou a aliança. Relação ${rel}; precisa de pelo menos ${allyMin}.` };
     if (otherStr < aiStr * 0.35) return { yes: false, reason: `${COUNTRIES[aiId].name} não se alia a um país tão fraco.` };
     return { yes: true, reason: `${COUNTRIES[aiId].name} aceitou a aliança.` };
   }
@@ -1536,7 +2054,8 @@ function makePeace(state, a, b, kind) {
     }
   }
   linkRemove(state, "wars", a, b);
-  const until = state.turn + 5;
+  const eased = ministerTrait(state, a, "exterior") === "emissario" || ministerTrait(state, b, "exterior") === "emissario";
+  const until = state.turn + (eased ? MINISTER_EFFECT.truce : MINISTER_EFFECT.truceBase);
   state.countries[a].truceUntil[b] = until;
   state.countries[b].truceUntil[a] = until;
   delete state.warSince[warKey(a, b)];
@@ -1638,12 +2157,13 @@ function queueOffer(state, fromId, toId, kind) {
   if (state.offers.some((o) => o.from === fromId && o.to === toId && o.kind === kind)) {
     return fail("Essa proposta já está na mesa.");
   }
+  const extra = ministerTrait(state, toId, "exterior") === "protocolista" ? MINISTER_EFFECT.offerExtra : 0;
   state.offers.push({
     id: `o${state.seq.offer++}`,
     from: fromId,
     to: toId,
     kind,
-    expireTurn: state.turn + 2,
+    expireTurn: state.turn + 2 + extra,
   });
   const label = offerLabel(kind);
   pushLog(state, `${COUNTRIES[fromId].name} propõe: ${label}.`);
@@ -1833,19 +2353,45 @@ function aiMerge(state, cid) {
     for (const other of list.slice(1)) {
       if (!state.armies[other.id]) continue;
       for (const r of regimentsOfArmy(state, other.id)) r.armyId = into.id;
-      if (other.moved) into.moved = true;
+      foldMarch(into, other);
+      unassignCommander(state, other.id, (person) => `${officerTitleCap(person)} deixou ${other.name} quando os exércitos se uniram e aguarda outro comando.`);
       delete state.armies[other.id];
     }
   }
 }
 
 function aiMoves(state, cid) {
-  const list = Object.values(state.armies).filter((a) => a.owner === cid && a.role !== "guarnicao" && !a.moved && state.armies[a.id]);
-  for (const army of list) {
-    if (!state.armies[army.id] || army.moved) continue;
-    if (state.battles[army.provinceId] && sideOf(state, cid, state.battles[army.provinceId])) continue;
-    const dest = chooseDest(state, army);
-    if (dest) moveArmy(state, cid, army.id, dest, { readyTurn: state.turn + 1, quiet: true });
+  const step = () => {
+    const list = Object.values(state.armies).filter((a) => a.owner === cid && a.role !== "guarnicao" && (!a.moved || a.quickstep) && state.armies[a.id]);
+    for (const army of list) {
+      if (!state.armies[army.id] || (army.moved && !army.quickstep)) continue;
+      if (state.battles[army.provinceId] && sideOf(state, cid, state.battles[army.provinceId])) continue;
+      const dest = chooseDest(state, army);
+      if (dest) moveArmy(state, cid, army.id, dest, { readyTurn: state.turn + 1, quiet: true });
+    }
+  };
+  step();
+  step();
+}
+
+function aiCommand(state, cid) {
+  const country = state.countries[cid];
+  const idle = commandersOf(state, cid).filter((person) => !person.armyId);
+  const open = Object.values(state.armies)
+    .filter((army) => army.owner === cid && army.role === "campo" && !commanderOfArmy(state, army.id))
+    .sort((a, b) => armyHp(state, b) - armyHp(state, a));
+  for (const person of idle) {
+    const army = open.shift();
+    if (!army) break;
+    person.armyId = army.id;
+  }
+  const generals = () => commandersOf(state, cid).filter((person) => person.rank === "general");
+  if (country.wars.length && generals().length < COMMAND_RULES.maxGenerals && country.gold >= COMMAND_RULES.generalGold + 50 && country.manpower >= COMMAND_RULES.generalMp + 8) {
+    const losing = countryStrength(state, cid) < 500;
+    appointGeneral(state, cid, losing ? "defesa" : "ataque");
+  }
+  if (state.turn >= 3 && country.wars.length && !marshalOf(state, cid) && generals().length && country.gold >= COMMAND_RULES.promoteGold + 80 && country.manpower >= COMMAND_RULES.promoteMp) {
+    promoteMarshal(state, cid, generals()[0].id);
   }
 }
 
@@ -1983,6 +2529,7 @@ function aiAct(state, cid) {
   if (c.wars.length && c.gold < 70) c.fiscal = "alta";
   else if (c.manpower < 28) c.fiscal = "baixa";
   else c.fiscal = "media";
+  aiCommand(state, cid);
   aiFormation(state, cid);
   aiDevelop(state, cid);
   aiDiplomacy(state, cid);
@@ -2008,7 +2555,10 @@ export function endTurn(state) {
     if (state.phase !== "play") return ok(state.phase === "victory" ? "Vitória." : "Derrota.");
   }
   state.turn += 1;
-  for (const army of Object.values(state.armies)) army.moved = false;
+  for (const army of Object.values(state.armies)) {
+    army.moved = false;
+    army.quickstep = false;
+  }
   tickConstruction(state);
   for (const cid of COUNTRY_ORDER) {
     const country = state.countries[cid];

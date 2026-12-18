@@ -5,6 +5,9 @@ import {
   CATEGORY_ORDER,
   CITY_KINDS,
   CITY_RULES,
+  COMMAND_RULES,
+  COMMAND_TRAITS,
+  COMMAND_TRAIT_ORDER,
   COUNTRIES,
   LOAN_RULES,
   COUNTRY_ORDER,
@@ -12,6 +15,10 @@ import {
   FISCAL_ORDER,
   MAP,
   MAP_ORDER,
+  MINISTER_EFFECT,
+  MINISTER_TRAITS,
+  MINISTRIES,
+  MINISTRY_ORDER,
   POSITIONS,
   POSITION_ORDER,
   RETREAT_PCT,
@@ -21,17 +28,29 @@ import {
   VIEWBOX,
   capitalId,
   describeBuilding,
+  describeCommandTrait,
+  describeMinisterTrait,
   startBorderNames,
 } from "./data.js";
 import {
   absorbArmies,
+  appointGeneral,
+  appointMarshal,
+  appointMinister,
   armiesIn,
   armyHp,
   atWar,
   breakPact,
+  buildQuote,
+  commanderOfArmy,
+  commandersOf,
+  commandUpkeep,
+  commissionProvince,
   controllerId,
   demolishBuilding,
+  dismissCommander,
   foundCity,
+  foundQuote,
   countryStrength,
   createInitialState,
   declareWar,
@@ -40,13 +59,19 @@ import {
   endTurn,
   isValidSave,
   loanQuote,
+  marshalOf,
   maxRecruit,
   mergeArmies,
   migrateSave,
+  ministerOf,
+  ministerTrait,
   moveArmy,
   moveDestinations,
   offerLabel,
+  officerTitle,
+  officerTitleCap,
   production,
+  promoteMarshal,
   provinceYield,
   playerBattles,
   propose,
@@ -67,6 +92,7 @@ import {
   strikeNow,
   takeLoan,
   upcomingRound,
+  assignCommander,
   recruit,
 } from "./logic.js";
 
@@ -91,6 +117,8 @@ const ui = {
   adminSort: "name",
   adminDir: 1,
   adminFilter: "",
+  commandTrait: "ataque",
+  marshalTrait: "ataque",
   pendingMove: null,
   split: {},
   flash: "",
@@ -157,7 +185,7 @@ function startScreen() {
     <header class="start-head">
       <a href="../../index.html">← intimorato.dev</a>
       <h1>EXPANSÃO</h1>
-      <p>Cinco coroas, cinquenta províncias e nenhum general. Você governa um país, move exércitos entre províncias e decide guerra e paz.</p>
+      <p>Cinco coroas, cinquenta províncias, generais, marechais e um gabinete. Você governa um país, move exércitos entre províncias e decide guerra e paz.</p>
       <div class="row">
         ${save ? `<button type="button" data-action="continue">Continuar partida salva</button>` : ""}
         <a href="#como-jogar">Como jogar</a>
@@ -336,7 +364,13 @@ function mapSvg() {
       const mine = army.owner === state.playerId;
       const picked = mine && ui.selectedIds.includes(army.id);
       const n = regimentsOfArmy(state, army.id).length;
-      return `<g class="token${picked ? " token-selected" : ""}" data-army="${army.id}" data-owner="${army.owner}" data-province="${army.provinceId}" data-cx="${spot.x}" data-cy="${spot.y}" tabindex="0" role="button" aria-label="${esc(army.name)}, ${n} tropas">
+      const commander = commanderOfArmy(state, army.id);
+      const ring = commander
+        ? `<circle cx="${spot.x}" cy="${spot.y}" r="16" fill="none" stroke="${commander.rank === "marechal" ? "#6b3fa0" : "#c4920a"}" stroke-width="2"/>`
+        : "";
+      const who = commander ? `, comando de ${commander.name}` : "";
+      return `<g class="token${picked ? " token-selected" : ""}" data-army="${army.id}" data-owner="${army.owner}" data-province="${army.provinceId}" data-cx="${spot.x}" data-cy="${spot.y}" tabindex="0" role="button" aria-label="${esc(army.name)}, ${n} tropas${esc(who)}">
+        ${ring}
         <circle cx="${spot.x}" cy="${spot.y}" r="12" fill="${mine ? "#f5f5f5" : "#1d1a16"}" stroke="${color}" stroke-width="3"/>
         <text x="${spot.x}" y="${spot.y + 4}" text-anchor="middle" font-size="11" font-family="Courier New, monospace" fill="${mine ? "#1d1a16" : "#f5f5f5"}">${n}</text>
       </g>`;
@@ -428,12 +462,14 @@ function citiesPanel(pid) {
   const mine = province.ownerId === state.playerId && !province.occupierId;
   const founded = cities.filter((city) => city.kind === "founded").length;
   const cards = cities.map((city) => cityCard(pid, city, mine)).join("");
+  const quote = foundQuote(state, state.playerId);
+  const povoador = ministerTrait(state, state.playerId, "interior") === "povoador";
   const foundBtn = mine && founded < CITY_RULES.maxFounded
-    ? `<button type="button" class="small" data-action="found" data-id="${pid}">Fundar cidade (${CITY_RULES.foundGold} ouro, ${CITY_RULES.foundMp} mão)</button>`
+    ? `<button type="button" class="small" data-action="found" data-id="${pid}">Fundar cidade (${quote.gold} ouro, ${quote.mp} mão)</button>`
     : "";
   return `<section class="cities">
     <h3>Cidades</h3>
-    <p class="muted">Cidades fundadas ${founded} de ${CITY_RULES.maxFounded}. Cada uma rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno e tem ${CITY_RULES.slots.founded} terrenos.</p>
+    <p class="muted">Cidades fundadas ${founded} de ${CITY_RULES.maxFounded}. Cada uma rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno e tem ${CITY_RULES.slots.founded} terrenos.${povoador ? ` O povoamento do Interior soma mais ${MINISTER_EFFECT.foundedMp} de mão de obra em cada cidade fundada.` : ""}</p>
     ${cards}
     ${foundBtn}
     ${mine ? "" : `<p class="muted">Ocupação ou terra alheia: as obras ficam com o dono da província.</p>`}
@@ -475,15 +511,18 @@ function slotCell(pid, city, slot, index, mine) {
 
 function catalogBox(pid, city) {
   const tabs = CATEGORY_ORDER.map((id) => `<button type="button" class="small ${ui.buildCat === id ? "" : "secondary"}" data-action="build-cat" data-id="${id}">${esc(BUILDING_CATEGORIES[id])}</button>`).join("");
+  const interior = ministerTrait(state, state.playerId, "interior") === "construtor";
   const options = BUILDING_ORDER.filter((id) => BUILDINGS[id].category === ui.buildCat && BUILDINGS[id].where.includes(city.kind)).map((id) => {
     const building = BUILDINGS[id];
+    const quote = buildQuote(state, state.playerId, id);
     const taken = city.slots.some((slot) => slot && slot.buildingId === id);
     return `<button type="button" class="small" data-action="build" data-id="${city.id}" data-province="${pid}" data-building="${id}" ${taken ? "disabled" : ""}>
-      ${esc(building.name)} · ${building.gold} ouro${building.mp ? `, ${building.mp} mão` : ""} · ${building.turns} turno${building.turns > 1 ? "s" : ""}
+      ${esc(building.name)} · ${quote.gold} ouro${quote.mp ? `, ${quote.mp} mão` : ""} · ${quote.turns} turno${quote.turns > 1 ? "s" : ""}
     </button><span class="muted">${esc(describeBuilding(building))}</span>`;
   }).join("");
   return `<div class="catalog">
     <div class="row">${tabs}<button type="button" class="small secondary" data-action="close-catalog">Fechar</button></div>
+    ${interior ? `<p class="muted">O ministro do Interior barateia a obra e, se ela levar mais de um turno, encurta o prazo.</p>` : ""}
     <div class="stack">${options}</div>
   </div>`;
 }
@@ -518,7 +557,7 @@ function recruitReason(pid, type) {
 }
 
 function moveBlockReason(army) {
-  if (army.moved) return `${army.name} já marchou neste turno.`;
+  if (army.moved && !army.quickstep) return `${army.name} já marchou neste turno.`;
   const battle = state.battles[army.provinceId];
   if (battle && sideOf(state, army.owner, battle)) return "No meio da batalha a saída é a retirada, com baixas.";
   if (!moveDestinations(state, army).length) return "Nenhuma província adjacente aceita esta marcha.";
@@ -534,6 +573,104 @@ function splitReason(army) {
   return "";
 }
 
+function commandHeadline() {
+  const people = commandersOf(state, state.playerId);
+  const generals = people.filter((person) => person.rank === "general").length;
+  const marshal = people.find((person) => person.rank === "marechal");
+  return `Generais ${generals}. Marechal: ${marshal ? marshal.name : "nenhum"}.`;
+}
+
+function commandBlurb(army) {
+  const commander = commanderOfArmy(state, army.id);
+  const marshal = marshalOf(state, army.owner);
+  const bits = [];
+  if (commander) bits.push(`${officerTitleCap(commander)} · ${COMMAND_TRAITS[commander.trait].name}`);
+  else bits.push("Sem comandante neste exército");
+  if (marshal && marshal.id !== commander?.id) bits.push(`marechal do país: ${marshal.name} (${COMMAND_TRAITS[marshal.trait].name})`);
+  return `${bits.join(". ")}.`;
+}
+
+function payReason(gold, mp, label) {
+  const country = state.countries[state.playerId];
+  if (!commissionProvince(state, state.playerId)) return "Nenhuma província sua está livre de ocupação e de batalha.";
+  if (country.gold < gold) return `${label} custa ${gold} de ouro.`;
+  if (country.manpower < mp) return `${label} custa ${mp} de mão de obra.`;
+  return "";
+}
+
+function generalAppointReason() {
+  const generals = commandersOf(state, state.playerId).filter((person) => person.rank === "general").length;
+  if (generals >= COMMAND_RULES.maxGenerals) return `Já há ${COMMAND_RULES.maxGenerals} generais. Dispense um ou promova a marechal.`;
+  return payReason(COMMAND_RULES.generalGold, COMMAND_RULES.generalMp, "Nomear general");
+}
+
+function marshalAppointReason() {
+  if (marshalOf(state, state.playerId)) return "Já há um marechal. Só cabe um.";
+  return payReason(COMMAND_RULES.marshalGold, COMMAND_RULES.marshalMp, "Nomear marechal");
+}
+
+function promoteReason() {
+  const country = state.countries[state.playerId];
+  if (country.gold < COMMAND_RULES.promoteGold) return `Promover custa ${COMMAND_RULES.promoteGold} de ouro.`;
+  if (country.manpower < COMMAND_RULES.promoteMp) return `Promover custa ${COMMAND_RULES.promoteMp} de mão de obra.`;
+  return "";
+}
+
+function traitPicks(kind) {
+  const current = kind === "marshal" ? ui.marshalTrait : ui.commandTrait;
+  const rank = kind === "marshal" ? "marechal" : "general";
+  const buttons = COMMAND_TRAIT_ORDER.map((id) => `<button type="button" class="small ${current === id ? "" : "secondary"}" data-action="pick-trait" data-kind="${kind}" data-id="${id}">${esc(COMMAND_TRAITS[id].name)}</button>`).join("");
+  return `<div class="trait-picks">${buttons}</div><p class="muted">${esc(describeCommandTrait(current, rank))}</p>`;
+}
+
+function officerCard(person) {
+  const army = person.armyId ? state.armies[person.armyId] : null;
+  const options = playerArmies().map((item) => {
+    const taken = commanderOfArmy(state, item.id);
+    const busy = taken && taken.id !== person.id;
+    return `<option value="${item.id}" ${person.armyId === item.id ? "selected" : ""} ${busy ? "disabled" : ""}>${esc(item.name)} · ${esc(MAP[item.provinceId].name)}${busy ? " (já tem comando)" : ""}</option>`;
+  }).join("");
+  const promote = person.rank === "general"
+    ? gateButton(`Promover a marechal (${COMMAND_RULES.promoteGold} ouro, ${COMMAND_RULES.promoteMp} mão)`, `data-action="promote-marshal" data-id="${person.id}"`, marshalOf(state, state.playerId) ? "Já há um marechal. Só cabe um." : promoteReason())
+    : "";
+  return `<article class="officer">
+    <div class="row">
+      <strong>${esc(officerTitleCap(person))}</strong>
+      <span class="tag ${person.rank === "marechal" ? "marshal" : "general"}">${esc(COMMAND_TRAITS[person.trait].name)}</span>
+    </div>
+    <p class="muted">${esc(describeCommandTrait(person.trait, person.rank))}</p>
+    <p>${army ? `Comanda ${esc(army.name)} em ${esc(MAP[army.provinceId].name)}.` : "Sem exército no momento."}</p>
+    <label class="muted">Atribuir exército
+      <select data-change="assign-commander" data-id="${person.id}" aria-label="Atribuir exército a ${esc(person.name)}">
+        <option value="" ${person.armyId ? "" : "selected"}>Sem exército</option>
+        ${options}
+      </select>
+    </label>
+    <div class="army-actions">
+      ${promote}
+      <button type="button" class="small danger" data-action="dismiss-commander" data-id="${person.id}">Dispensar</button>
+    </div>
+  </article>`;
+}
+
+function commandPanel() {
+  const people = commandersOf(state, state.playerId);
+  const marshal = people.find((person) => person.rank === "marechal") || null;
+  const cards = people.map((person) => officerCard(person)).join("") || `<p class="muted">Nenhum comandante.</p>`;
+  return `<section class="command-block">
+    <h3>Comando</h3>
+    <p class="muted">Até ${COMMAND_RULES.maxGenerals} generais e ${COMMAND_RULES.maxMarshals} marechal. O soldo sai na manutenção: ${COMMAND_RULES.generalUpkeep} por general e ${COMMAND_RULES.marshalUpkeep} pelo marechal. Nomear pede uma província sua sem ocupação e sem batalha.</p>
+    ${marshal ? `<p>${esc(officerTitleCap(marshal))} cobre o país. ${esc(describeCommandTrait(marshal.trait, "marechal"))}</p>` : `<p class="muted">Ainda não há marechal. Promover um general custa menos do que nomear um marechal novo.</p>`}
+    <div class="command-list">${cards}</div>
+    <h3>Nomear general</h3>
+    ${traitPicks("general")}
+    ${gateButton(`Nomear general (${COMMAND_RULES.generalGold} ouro, ${COMMAND_RULES.generalMp} mão)`, `data-action="appoint-general"`, generalAppointReason())}
+    <h3>Nomear marechal</h3>
+    ${traitPicks("marshal")}
+    ${gateButton(`Nomear marechal (${COMMAND_RULES.marshalGold} ouro, ${COMMAND_RULES.marshalMp} mão)`, `data-action="appoint-marshal"`, marshalAppointReason())}
+  </section>`;
+}
+
 function armyTab() {
   const armies = playerArmies();
   const regs = armies.flatMap((army) => regimentsOfArmy(state, army.id));
@@ -542,16 +679,20 @@ function armyTab() {
   const shown = query
     ? armies.filter((army) => {
       const regsHere = regimentsOfArmy(state, army.id);
-      const text = `${army.name} ${MAP[army.provinceId].name} ${composition(regsHere)} ${army.role}`.toLowerCase();
+      const commander = commanderOfArmy(state, army.id);
+      const text = `${army.name} ${MAP[army.provinceId].name} ${composition(regsHere)} ${army.role} ${commander ? commander.name : ""}`.toLowerCase();
       return text.includes(query);
     })
     : armies;
+  const generals = commandersOf(state, state.playerId).filter((person) => person.rank === "general").length;
+  const marshal = marshalOf(state, state.playerId);
   return `<section class="army-panel">
     <h2>Exército</h2>
-    <p>${armies.length} exércitos · ${regs.length} tropas · vida ${hp}. Sem generais: a ordem vale para a tropa.</p>
+    <p>${armies.length} exércitos · ${regs.length} tropas · vida ${hp}. Generais ${generals} de ${COMMAND_RULES.maxGenerals}. Marechal: ${marshal ? esc(marshal.name) : "nenhum"}.</p>
+    ${commandPanel()}
     <p class="muted">A quantidade abaixo vale para recrutar neste painel, na província e na Administração. Máx. usa o ouro, a mão de obra e o desconto das obras da província.</p>
     ${qtyControls()}
-    <label class="muted">Filtrar <input data-change="army-filter" value="${esc(ui.armyFilter)}" placeholder="nome, província ou tropa"/></label>
+    <label class="muted">Filtrar <input data-change="army-filter" value="${esc(ui.armyFilter)}" placeholder="nome, província, tropa ou comandante"/></label>
     <div class="army-list">
       ${shown.map((army) => armyCommand(army)).join("") || `<p class="muted">Nenhum exército com esse filtro.</p>`}
     </div>
@@ -593,10 +734,12 @@ function armyCommand(army) {
       <strong>${esc(army.name)}</strong>
       <span class="tag">${esc(where.name)}</span>
       ${army.role === "guarnicao" ? `<span class="tag">guarnição</span>` : `<span class="tag">campo</span>`}
-      ${army.moved ? `<span class="tag">já marchou</span>` : ""}
+      ${army.moved && !army.quickstep ? `<span class="tag">já marchou</span>` : ""}
+      ${army.quickstep && !army.moved ? `<span class="tag">marcha extra</span>` : ""}
       ${inBattle ? `<span class="tag">batalha · rodada ${round}</span>` : ""}
     </div>
     <p>${regs.length} tropas · vida ${armyHp(state, army)}. ${esc(composition(regs))}.</p>
+    <p>${esc(commandBlurb(army))}</p>
     ${inBattle ? `<p class="muted">Recuar custa vida: frente ${pct(RETREAT_PCT.frente)}, flanco ${pct(RETREAT_PCT.flancoE)}, retaguarda ${pct(RETREAT_PCT.retaguarda)}, reserva ${pct(RETREAT_PCT.reserva)}. A próxima rodada sai ao encerrar o turno.</p>` : ""}
     <div class="army-actions">
       <button type="button" class="small secondary" data-action="army-focus" data-id="${army.id}">Ver no mapa</button>
@@ -690,7 +833,7 @@ function overview() {
   const occ = MAP_ORDER.filter((id) => state.provinces[id].occupierId === state.playerId).length;
   return `<section>
     <h2>${esc(COUNTRIES[state.playerId].name)}</h2>
-    <p>${owned} províncias suas${occ ? `, ${occ} ocupadas` : ""}. Força das tropas: ${countryStrength(state, state.playerId)}.</p>
+    <p>${owned} províncias suas${occ ? `, ${occ} ocupadas` : ""}. Força das tropas: ${countryStrength(state, state.playerId)}. ${esc(commandHeadline())}</p>
     <p>Previsão do próximo turno: ${eco.gold} de ouro, manutenção ${eco.upkeep}, saldo ${eco.netGold >= 0 ? "+" : ""}${eco.netGold}. Mão de obra +${eco.mp}.</p>
     <p class="muted">Escolha uma província no mapa.</p>
   </section>`;
@@ -706,9 +849,11 @@ function armyCard(army, round) {
       <strong>${esc(army.name)}</strong>
       <span class="tag">${esc(COUNTRIES[army.owner].name)}</span>
       ${army.role === "guarnicao" ? `<span class="tag">guarnição</span>` : ""}
-      ${army.moved && mine ? `<span class="tag">já marchou</span>` : ""}
+      ${army.moved && !army.quickstep && mine ? `<span class="tag">já marchou</span>` : ""}
+      ${army.quickstep && !army.moved && mine ? `<span class="tag">marcha extra</span>` : ""}
     </div>
     <p class="muted">${composition(regs)} · vida ${armyHp(state, army)}</p>
+    <p class="muted">${esc(commandBlurb(army))}</p>
     ${mine ? `<div class="row">
       <button type="button" class="small secondary" data-action="select-army" data-id="${army.id}">${selected ? "Selecionado" : "Selecionar"}</button>
       ${regs.length > 1 ? `<button type="button" class="small secondary" data-action="split" data-id="${army.id}">Dividir seleção</button>` : ""}
@@ -907,6 +1052,7 @@ function bankTab() {
   return `<section>
     <h2>Banco Mundial</h2>
     <p>Crédito: ${esc(creditText)}. Empréstimos ${loans.length} de ${LOAN_RULES.maxLoans}. ${country.incomeMalus ? `Renda reduzida por mais ${country.incomeMalus} turno(s).` : ""}</p>
+    ${ministerTrait(state, state.playerId, "fazenda") === "tesoureiro" ? `<p>O ministro da Fazenda reduz os juros de um empréstimo novo em ${Math.round(MINISTER_EFFECT.loanRate * 100)} pontos.</p>` : ""}
     <p class="muted">Cada um dos três primeiros atrasos soma ${Math.round(LOAN_RULES.latePenalty * 100)}% à dívida. No primeiro, um empréstimo novo também paga ${Math.round(LOAN_RULES.badCreditRate * 100)} pontos a mais de juros. No segundo, o crédito é cortado. No terceiro, renda e mão de obra caem pela metade por ${LOAN_RULES.incomeMalusTurns} turnos. No quarto, o banco penhora o ouro e segura a renda daquele turno. Vários empréstimos no mesmo turno contam como um atraso só.</p>
     <h3>Ofertas</h3>
     ${offers}
@@ -934,7 +1080,8 @@ function playerArmyIndex() {
   if (!mine.length) return `<p>Você não tem exércitos.</p>`;
   return `<h3>Todos os seus exércitos</h3><div class="stack">${mine.map((army) => {
     const where = MAP[army.provinceId];
-    return `<button type="button" class="secondary" data-action="goto-army" data-id="${army.id}">${esc(army.name)} · ${esc(where ? where.name : "?")} · ${regimentsOfArmy(state, army.id).length} tropas</button>`;
+    const commander = commanderOfArmy(state, army.id);
+    return `<button type="button" class="secondary" data-action="goto-army" data-id="${army.id}">${esc(army.name)} · ${esc(where ? where.name : "?")} · ${regimentsOfArmy(state, army.id).length} tropas${commander ? ` · ${esc(commander.name)}` : ""}</button>`;
   }).join("")}</div>`;
 }
 
@@ -945,6 +1092,7 @@ function battleAlert(battles) {
 function diplomacyTab(offers) {
   const incoming = offers.map((o) => `<article class="dip">
     <p><strong>${esc(COUNTRIES[o.from].name)}</strong> propõe ${esc(offerLabel(o.kind))}.</p>
+    <p class="muted">Na mesa até o turno ${o.expireTurn}.</p>
     <div class="row">
       <button type="button" class="good" data-action="accept" data-id="${o.id}">Aceitar</button>
       <button type="button" class="danger" data-action="decline" data-id="${o.id}">Recusar</button>
@@ -954,7 +1102,7 @@ function diplomacyTab(offers) {
   const gone = COUNTRY_ORDER.filter((id) => id !== state.playerId && state.countries[id].eliminated);
   return `<section>
     <h2>Diplomacia</h2>
-    <p class="muted">Guerra abre caminho para os exércitos. Aliança deixa atravessar o país aliado e chama você se o aliado for atacado. Trégua de 5 turnos depois da paz.</p>
+    <p class="muted">Guerra abre caminho para os exércitos. Aliança deixa atravessar o país aliado e chama você se o aliado for atacado. Trégua de ${MINISTER_EFFECT.truceBase} turnos depois da paz, ou ${MINISTER_EFFECT.truce} se um ministro de embaixada tratar dela.</p>
     ${incoming}
     ${cards}
     ${gone.length ? `<p class="muted">Anexados: ${gone.map((id) => esc(COUNTRIES[id].name)).join(", ")}.</p>` : ""}
@@ -991,6 +1139,7 @@ function dipCard(id) {
   return `<article class="dip">
     <div class="row"><span class="dot" style="background:${COUNTRIES[id].color}"></span><strong>${esc(COUNTRIES[id].name)}</strong>${tags}</div>
     <p>Relação ${rel}. Força deles ${their}, a sua ${mine}. Províncias ${provincesOwned(state, id).length}.</p>
+    ${foreignMinisterLine(id)}
     <div class="meter" aria-hidden="true"><span style="width:${width}%;background:${color}"></span></div>
     ${st.war ? `<p>Placar da guerra: ${st.score > 0 ? "+" : ""}${st.score}. Acima de zero, a vantagem é sua. Paz branca devolve ocupações. Paz com cessões entrega a terra ocupada a quem está em cima dela.</p>` : ""}
     <div class="row">${actions}</div>
@@ -1036,9 +1185,10 @@ function blockedReason(pid, kind) {
   }
   if (kind === "found") {
     const founded = (province.cities || []).filter((city) => city.kind === "founded").length;
+    const quote = foundQuote(state, state.playerId);
     if (founded >= CITY_RULES.maxFounded) return `Já há ${CITY_RULES.maxFounded} cidades fundadas.`;
-    if (country.gold < CITY_RULES.foundGold) return `Fundar custa ${CITY_RULES.foundGold} de ouro.`;
-    if (country.manpower < CITY_RULES.foundMp) return `Fundar custa ${CITY_RULES.foundMp} de mão de obra.`;
+    if (country.gold < quote.gold) return `Fundar custa ${quote.gold} de ouro.`;
+    if (country.manpower < quote.mp) return `Fundar custa ${quote.mp} de mão de obra.`;
   }
   if (kind === "build" && !firstOpenCity(province)) return "Nenhum terreno livre.";
   if (kind === "recruit") {
@@ -1049,6 +1199,43 @@ function blockedReason(pid, kind) {
     if (qty > max) return `O máximo agora é ${max} (cada uma custa ${cost.gold} de ouro e ${cost.mp} de mão).`;
   }
   return "";
+}
+
+function cabinetPanel() {
+  const cid = state.playerId;
+  const cards = MINISTRY_ORDER.map((post) => {
+    const minister = ministerOf(state, cid, post);
+    const trait = minister ? MINISTER_TRAITS[minister.trait] : null;
+    const bench = state.countries[cid].bench?.[post] || [];
+    const broke = state.countries[cid].gold < COMMAND_RULES.ministerGold ? `Trocar custa ${COMMAND_RULES.ministerGold} de ouro.` : "";
+    const buttons = bench.map((person, index) => {
+      const label = `Trocar por ${person.name} · ${MINISTER_TRAITS[person.trait].name} (${COMMAND_RULES.ministerGold} ouro)`;
+      return gateButton(label, `data-action="appoint-minister" data-post="${post}" data-id="${index}"`, broke);
+    }).join("") || `<p class="muted">Nenhum nome disponível.</p>`;
+    return `<article class="ministry">
+      <div class="row"><strong>${esc(MINISTRIES[post].name)}</strong>${trait ? `<span class="tag minister">${esc(trait.name)}</span>` : ""}</div>
+      <p>${minister ? esc(officerTitleCap(minister)) : "Pasta vaga."}</p>
+      <p class="muted">${esc(minister ? describeMinisterTrait(minister.trait) : "Escolha um nome para empossar.")}</p>
+      <div class="army-actions">${buttons}</div>
+    </article>`;
+  }).join("");
+  const lines = commandersOf(state, cid).map((person) => {
+    const army = person.armyId ? state.armies[person.armyId] : null;
+    return `<li>${esc(officerTitleCap(person))} · ${esc(COMMAND_TRAITS[person.trait].name)}${army ? ` · ${esc(army.name)}` : " · sem exército"}</li>`;
+  }).join("");
+  return `<h3>Gabinete</h3>
+    <p class="muted">Quatro pastas: Fazenda, Guerra, Relações Exteriores e Interior. Trocar custa ${COMMAND_RULES.ministerGold} de ouro. O anterior deixa o cargo. Soldo de ${COMMAND_RULES.ministerUpkeep} por ministro, por turno.</p>
+    <div class="cabinet">${cards}</div>
+    <h3>Comando militar</h3>
+    <ul>${lines || "<li>Nenhum comandante.</li>"}</ul>
+    <p><button type="button" class="small secondary" data-action="tab" data-id="exercito">Nomear e atribuir no Exército</button></p>`;
+}
+
+function foreignMinisterLine(countryId) {
+  const minister = ministerOf(state, countryId, "exterior");
+  if (!minister) return "";
+  const trait = MINISTER_TRAITS[minister.trait];
+  return `<p class="muted">Relações Exteriores: ${esc(officerTitle(minister))} · ${esc(trait ? trait.name : "")}.</p>`;
 }
 
 function gateButton(label, attrs, reason) {
@@ -1070,10 +1257,12 @@ function adminTab() {
     ["armies", "Exércitos"],
     ["status", "Situação"],
   ];
+  const pay = commandUpkeep(state, state.playerId);
   return `<section class="admin">
     <h2>Administração</h2>
-    <p>Renda ${eco.gold} de ouro, manutenção ${eco.upkeep}, saldo ${eco.netGold >= 0 ? "+" : ""}${eco.netGold}. Mão de obra +${eco.mp}. Dívida no Banco Mundial: ${debtTotal(state.countries[state.playerId])}.</p>
+    <p>Renda ${eco.gold} de ouro, manutenção ${eco.upkeep}, saldo ${eco.netGold >= 0 ? "+" : ""}${eco.netGold}. Mão de obra +${eco.mp}. Dívida no Banco Mundial: ${debtTotal(state.countries[state.playerId])}. Soldo do comando: ${pay}, já incluído na manutenção.</p>
     <p><button type="button" class="small secondary" data-action="tab" data-id="banco">Abrir Banco Mundial</button> O clique numa linha seleciona a província no mapa.</p>
+    ${cabinetPanel()}
     ${fiscalBox()}
     <h3>Recrutar</h3>
     <p class="muted">A quantidade vale em cada linha e na aba Província. Máx. usa o desconto das obras daquela província.</p>
@@ -1158,7 +1347,7 @@ function adminRow(row) {
     <td class="admin-actions">
       ${gateButton("Construir", `data-action="open-catalog" data-id="${open ? open.id : ""}"`, blockedReason(row.id, "build"))}
       ${demolish}
-      ${gateButton(`Fundar (${CITY_RULES.foundGold} ouro)`, `data-action="found" data-id="${row.id}"`, blockedReason(row.id, "found"))}
+      ${gateButton(`Fundar (${foundQuote(state, state.playerId).gold} ouro)`, `data-action="found" data-id="${row.id}"`, blockedReason(row.id, "found"))}
       ${gateButton(`Recrutar ${qtyNow()} infantaria (${cost.gold * qtyNow()})`, `data-action="admin-recruit" data-province="${row.id}" data-id="infantaria"`, blockedReason(row.id, "recruit"))}
       <button type="button" class="small secondary" data-action="qty-max" data-province="${row.id}" data-id="infantaria">Máx. ${max}</button>
       ${catalog}
@@ -1173,18 +1362,24 @@ function helpHtml() {
     <h3>Mapa</h3>
     <p>Cada país tem dez províncias. A estrela marca a capital federal. O quadradinho branco é a capital da província. Um +N ao lado conta as cidades fundadas. A cor é o dono; as listras mostram ocupação. O contorno amarelo só avisa que a seleção pode marchar até ali. Um clique ou toque em qualquer parte da província a seleciona, com ou sem esse contorno, com cidades ou com exércitos em cima. A marcha fica nos botões e no arraste.</p>
     <h3>Administração</h3>
-    <p>A aba Administração lista as suas províncias, a renda, os terrenos e as obras. A linha seleciona a província e a centraliza no mapa. Dali dá para construir, demolir, fundar, recrutar e mudar os tributos. Se a ação não cabe, o botão fica inativo e o motivo aparece ao pousar o ponteiro.</p>
+    <p>A aba Administração lista as suas províncias, a renda, os terrenos e as obras. A linha seleciona a província e a centraliza no mapa. Dali dá para construir, demolir, fundar, recrutar e mudar os tributos. O gabinete também fica aí. Se a ação não cabe, o botão fica inativo e o motivo aparece ao pousar o ponteiro.</p>
+    <h3>Ministros</h3>
+    <p>São quatro pastas: Fazenda, Guerra, Relações Exteriores e Interior. Cada ministro tem um traço, sobre ouro, juros, manutenção, recrutamento, recuperação das tropas, relação, propostas, trégua, obras, fundação ou mão de obra. Trocar custa ${COMMAND_RULES.ministerGold} de ouro: o nome escolhido assume a pasta e o anterior sai. O soldo é ${COMMAND_RULES.ministerUpkeep} por ministro, por turno.</p>
     <h3>Cidades e construções</h3>
     <p>Toda província começa com a sua capital, que tem ${CITY_RULES.slots.provincial} terrenos. A província da capital federal tem, além disso, a cidade do trono, com ${CITY_RULES.slots.federal} terrenos. Dá para fundar mais ${CITY_RULES.maxFounded} cidades em cada província, por ${CITY_RULES.foundGold} de ouro e ${CITY_RULES.foundMp} de mão de obra. Cidade fundada rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno e tem ${CITY_RULES.slots.founded} terrenos.</p>
     <p>As obras são de duas categorias, Economia básica e Militar, nas capitais e nas cidades comuns. Custam ouro (algumas também mão de obra), levam turnos e não se repetem na mesma cidade. Demolir libera o terreno. Os efeitos entram na renda, no recrutamento da província e na batalha local. A lista com os números de cada obra está na <a href="../expansao-construcoes/">tabela de construções</a>.</p>
     <h3>Turnos e economia</h3>
     <p>No seu turno você recruta, marcha, ajusta a formação e trata da diplomacia. Encerrar turno passa a vez: a IA age, uma rodada de cada batalha pronta é resolvida, e a renda entra. Cada província gera ouro e mão de obra. Província ocupada rende menos e o ouro vai para quem ocupa. A manutenção das tropas sai do ouro. Tributos baixos, moderados ou altos trocam ouro por mão de obra.</p>
     <p>O recrutamento pede uma quantidade. Menos, mais, o número ou a barra, e o botão Máx. enche até o que o ouro e a mão de obra permitem, já com o desconto de Oficina, Quartel, Estábulos e Arsenal. O total aparece no botão.</p>
-    <p>Desfazer fica no topo, e também na barra de baixo no celular, enquanto houver ação sua neste turno. Cada toque volta uma ação inteira: marcha, combate imediato, retirada, recrutamento, formação, dividir, unir, construir, demolir, fundar, tributos, guerra, paz, pacto, empréstimo e quitação, no mapa, na província ou no painel Exército. Selecionar um exército ou centralizar o mapa não entra nessa lista. A Gazeta, o ouro, a mão de obra e o resto da partida voltam juntos. Encerrar turno apaga essa lista. O que a IA faz não entra nela.</p>
+    <p>Desfazer fica no topo, e também na barra de baixo no celular, enquanto houver ação sua neste turno. Cada toque volta uma ação inteira: marcha, combate imediato, retirada, recrutamento, formação, dividir, unir, construir, demolir, fundar, tributos, guerra, paz, pacto, empréstimo, quitação, nomear, promover, atribuir e dispensar comando, e trocar ministro. Selecionar um exército ou centralizar o mapa não entra nessa lista. A Gazeta, o ouro, a mão de obra e o resto da partida voltam juntos. Encerrar turno apaga essa lista. O que a IA faz não entra nela.</p>
     <h3>Banco Mundial</h3>
     <p>As ofertas são ${LOAN_RULES.offers.map((offer) => `${offer.name.toLowerCase()} (${offer.share}× a renda de ouro do turno, já com os tributos e antes da manutenção, ${Math.round(offer.rate * 100)}%, ${offer.turns} turnos)`).join("; ")}. O valor entra na hora. A parcela sai do tesouro no fim do turno, antes da renda nova. Dá para quitar antes. No máximo ${LOAN_RULES.maxLoans} empréstimos ao mesmo tempo. Cada um dos três primeiros atrasos soma ${Math.round(LOAN_RULES.latePenalty * 100)}% à dívida. O primeiro também encarece o próximo empréstimo em ${Math.round(LOAN_RULES.badCreditRate * 100)} pontos de juros. O segundo corta o crédito. O terceiro reduz renda e mão de obra pela metade por ${LOAN_RULES.incomeMalusTurns} turnos. O quarto penhora o ouro e segura a renda daquele turno. Vários empréstimos atrasados no mesmo turno contam como um atraso só. Quitar todos os empréstimos melhora o crédito um degrau.</p>
     <h3>Exércitos</h3>
-    <p>Não há generais. Infantaria, arqueiros, cavalaria e artilharia formam exércitos que andam para uma província adjacente por turno. Dá para dividir e para unir exércitos na mesma província. Sem guerra, o exército não entra em terra inimiga. Aliança deixa atravessar o aliado.</p>
+    <p>Infantaria, arqueiros, cavalaria e artilharia formam exércitos que andam para uma província adjacente por turno. Dá para dividir e para unir exércitos na mesma província. Sem guerra, o exército não entra em terra inimiga. Aliança deixa atravessar o aliado.</p>
+    <h3>Generais e marechais</h3>
+    <p>Cada país começa com um general no exército de campo da capital. Dá para nomear até ${COMMAND_RULES.maxGenerals} generais, por ${COMMAND_RULES.generalGold} de ouro e ${COMMAND_RULES.generalMp} de mão de obra, numa província sua sem ocupação e sem batalha. O general assume um exército. O pendor é ataque, defesa, moral ou marcha.</p>
+    <p>O marechal é um só. Promover um general custa ${COMMAND_RULES.promoteGold} de ouro e ${COMMAND_RULES.promoteMp} de mão de obra. Nomear um marechal novo custa ${COMMAND_RULES.marshalGold} de ouro e ${COMMAND_RULES.marshalMp} de mão de obra. O pendor do marechal vale para todos os exércitos do país e fica mais forte no exército que ele comanda. Soldo: ${COMMAND_RULES.generalUpkeep} por general e ${COMMAND_RULES.marshalUpkeep} pelo marechal, por turno. Dispensar libera a vaga e não devolve o ouro.</p>
+    <p>Ataque aumenta o dano. Defesa reduz o dano recebido. Moral barateia a retirada e faz a tropa abaixo da metade da vida bater mais forte. Marcha deixa uma segunda marcha no turno quando a primeira não começa batalha nem ocupa terra inimiga. No marechal de marcha, a manutenção das tropas também cai. Os bônus se somam, e a retirada nunca fica abaixo de metade do custo normal.</p>
     <p>A aba Exército reúne os seus exércitos. Cada cartão mostra o lugar, o tamanho, a composição e a formação. Dali dá para recrutar com a quantidade, marchar, combater, recuar, dividir e unir. Se a ação não cabe, o botão fica inativo e o motivo aparece ao pousar o ponteiro. O combate por esse botão espera o fim do turno, como o da província. O mapa segue igual: o clique seleciona a província, e a marcha continua nos botões ou no arraste.</p>
     <p>Arraste no mapa vazio para desenhar uma caixa e selecionar vários exércitos seus. Shift ou Ctrl e um clique acrescentam ou tiram um da seleção. As ordens valem para todos. Arraste um exército (ou o grupo) até a província: o contorno verde aceita, o vermelho recusa. O botão Combater continua aí e espera o fim do turno. Soltar exatamente em cima de um exército inimigo, em guerra, trava a primeira rodada na hora. Em cima de um exército seu, as tropas se unem. Em cima de um exército que não é inimigo, nada acontece. No celular, segure o exército um instante e então arraste.</p>
     <h3>Formação</h3>
@@ -1201,11 +1396,11 @@ function helpHtml() {
     <h3>Conquista</h3>
     <p>Ocupar não anexa na hora. Na paz com cessões, quem ocupa fica com a terra. Na paz branca, a ocupação acaba. Se a capital cair, o país capitula. Quem tomou a capital anexa as províncias livres e as que ele mesmo ocupava. Província ocupada por outro país vivo passa a esse ocupante. O que o país caído ocupava em terra alheia volta ao dono. Cidades e obras ficam na terra.</p>
     <h3>Diplomacia</h3>
-    <p>Declare guerra, proponha paz, pacto de não agressão ou aliança. A IA aceita ou recusa conforme relação, força e placar. A aliança é defensiva. Depois da paz há trégua de cinco turnos.</p>
+    <p>Declare guerra, proponha paz, pacto de não agressão ou aliança. A IA aceita ou recusa conforme relação, força e placar. A aliança é defensiva. Depois da paz há trégua de cinco turnos, ou seis se um ministro de embaixada tratar dela.</p>
     <h3>Salvar</h3>
     <p>Há um salvamento neste navegador. Salvar e Carregar usam esse espaço. A partida também é salva ao encerrar o turno.</p>
     <h3>A Gazeta</h3>
-    <p>Últimos fatos abre A Gazeta de Expansão, uma folha por turno com as guerras, batalhas, conquistas, pazes, pactos e o que o Banco Mundial anuncia: empréstimo tomado, quitação e calote. Voltar ao mapa fecha o jornal.</p>`;
+    <p>Últimos fatos abre A Gazeta de Expansão, uma folha por turno com as guerras, batalhas, conquistas, pazes, pactos, nomeações de generais e marechais, trocas de ministro e o que o Banco Mundial anuncia: empréstimo tomado, quitação e calote. Voltar ao mapa fecha o jornal.</p>`;
 }
 
 const GAZETTE_MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -1220,9 +1415,11 @@ function classifyFact(text) {
   if (line.includes("capitul")) return { kicker: "Capitulação", rank: 1 };
   if (line.includes("anex")) return { kicker: "Conquista", rank: 1 };
   if (line.includes("declarou guerra") || line.includes("entrou na guerra")) return { kicker: "Guerra", rank: 2 };
+  if (line.includes("batalha") || line.includes("rodada") || line.includes("combate")) return { kicker: "Batalha", rank: 3 };
+  if (line.includes("ministr") || line.includes("gabinete") || line.includes("emposs")) return { kicker: "Governo", rank: 3 };
+  if (line.includes("marechal") || line.includes("general")) return { kicker: "Comando", rank: 3 };
   if (line.includes("paz")) return { kicker: "Paz", rank: 2 };
   if (line.includes("aliança") || line.includes("pacto")) return { kicker: "Diplomacia", rank: 3 };
-  if (line.includes("batalha") || line.includes("rodada") || line.includes("combate")) return { kicker: "Batalha", rank: 3 };
   if (line.includes("tomou as cidades") || line.includes("fundou")) return { kicker: "Cidade", rank: 3 };
   if (line.includes("ficou pronta")) return { kicker: "Construção", rank: 3 };
   if (line.includes("banco mundial") || line.includes("empréstimo") || line.includes("penhor")) return { kicker: "Finanças", rank: 2 };
@@ -1256,7 +1453,7 @@ function gazetteScreen() {
       <nav class="editions" aria-label="Edições">${turns.map((turn) => `<button type="button" class="small ${turn === edition ? "" : "secondary"}" data-action="edition" data-id="${turn}">Turno ${turn}</button>`).join("")}</nav>
       <div class="gazette-cols">${storyHtml}</div>
       ${noteHtml ? `<h2 class="notes-title">Notas miúdas</h2><ul class="notes">${noteHtml}</ul>` : ""}
-      <p class="colophon">Impressa sem generais. Os fatos saem do relato da partida, turno por turno.</p>
+      <p class="colophon">Os generais, os marechais e os ministros também saem nesta folha. Os fatos saem do relato da partida, turno por turno.</p>
     </article>
   </div>`;
 }
@@ -1785,6 +1982,17 @@ function onClick(event) {
     centerProvince(id);
     return;
   }
+  if (action === "pick-trait") {
+    if (el.dataset.kind === "marshal") ui.marshalTrait = id;
+    else ui.commandTrait = id;
+    render();
+    return;
+  }
+  if (action === "appoint-general") return play(() => appointGeneral(state, state.playerId, ui.commandTrait));
+  if (action === "appoint-marshal") return play(() => appointMarshal(state, state.playerId, ui.marshalTrait));
+  if (action === "promote-marshal") return play(() => promoteMarshal(state, state.playerId, id));
+  if (action === "dismiss-commander") return play(() => dismissCommander(state, state.playerId, id));
+  if (action === "appoint-minister") return play(() => appointMinister(state, state.playerId, el.dataset.post, Number(id)));
   if (action === "assign") return assign(el.dataset.pos);
   if (action === "pick-reg") {
     ui.regimentId = id;
@@ -1877,6 +2085,10 @@ function onChange(event) {
   }
   if (el.dataset.change === "position") {
     play(() => setPosition(state, state.playerId, el.dataset.id, el.value));
+    return;
+  }
+  if (el.dataset.change === "assign-commander") {
+    play(() => assignCommander(state, state.playerId, el.dataset.id, el.value || null));
   }
 }
 
