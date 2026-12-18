@@ -377,6 +377,209 @@ export const FISCAL = {
 
 export const FISCAL_ORDER = ["baixa", "media", "alta"];
 
+/**
+ * Generais, marechais and the cabinet.
+ * The sentences in describeCommandTrait / describeMinisterTrait are the rules the battle and the economy actually apply.
+ */
+export const COMMAND_RULES = {
+  maxGenerals: 3,
+  maxMarshals: 1,
+  generalGold: 70,
+  generalMp: 8,
+  generalUpkeep: 4,
+  marshalGold: 180,
+  marshalMp: 14,
+  promoteGold: 110,
+  promoteMp: 6,
+  marshalUpkeep: 8,
+  ministerGold: 40,
+  ministerUpkeep: 2,
+};
+
+export const COMMAND_EFFECT = {
+  generalDeal: 1.12,
+  generalTake: 0.88,
+  generalRetreat: 0.65,
+  woundedDeal: 1.08,
+  woundedLine: 0.5,
+  marshalDeal: 1.1,
+  marshalPersonalDeal: 1.08,
+  marshalTake: 0.9,
+  marshalPersonalTake: 0.92,
+  marshalRetreat: 0.75,
+  marshalArmyRetreat: 0.55,
+  marshalUpkeep: 0.92,
+  retreatFloor: 0.5,
+};
+
+export const COMMAND_TRAITS = {
+  ataque: { id: "ataque", name: "Ataque" },
+  defesa: { id: "defesa", name: "Defesa" },
+  moral: { id: "moral", name: "Moral" },
+  marcha: { id: "marcha", name: "Marcha" },
+};
+
+export const COMMAND_TRAIT_ORDER = ["ataque", "defesa", "moral", "marcha"];
+
+export const MINISTRIES = {
+  fazenda: { id: "fazenda", name: "Fazenda", pasta: "da Fazenda" },
+  guerra: { id: "guerra", name: "Guerra", pasta: "da Guerra" },
+  exterior: { id: "exterior", name: "Relações Exteriores", pasta: "das Relações Exteriores" },
+  interior: { id: "interior", name: "Interior", pasta: "do Interior" },
+};
+
+export const MINISTRY_ORDER = ["fazenda", "guerra", "exterior", "interior"];
+
+export const MINISTER_EFFECT = {
+  goldIncome: 1.08,
+  mpIncome: 1.08,
+  loanRate: 0.02,
+  upkeep: 0.92,
+  recruitMp: 0.9,
+  recruitGold: 0.92,
+  healBonus: 4,
+  relation: 1,
+  truce: 6,
+  truceBase: 5,
+  napRelation: 2,
+  allianceRelation: 32,
+  offerExtra: 2,
+  buildGold: 0.9,
+  foundDiscount: 20,
+  foundedMp: 1,
+};
+
+export const MINISTER_TRAITS = {
+  arrecadador: { id: "arrecadador", post: "fazenda", name: "Arrecadação" },
+  tesoureiro: { id: "tesoureiro", post: "fazenda", name: "Tesouro" },
+  poupador: { id: "poupador", post: "fazenda", name: "Poupança" },
+  intendente: { id: "intendente", post: "guerra", name: "Intendência" },
+  armeiro: { id: "armeiro", post: "guerra", name: "Arsenal do reino" },
+  logistico: { id: "logistico", post: "guerra", name: "Logística" },
+  conciliador: { id: "conciliador", post: "exterior", name: "Conciliação" },
+  emissario: { id: "emissario", post: "exterior", name: "Embaixada" },
+  protocolista: { id: "protocolista", post: "exterior", name: "Protocolo" },
+  construtor: { id: "construtor", post: "interior", name: "Obras" },
+  povoador: { id: "povoador", post: "interior", name: "Povoamento" },
+  administrador: { id: "administrador", post: "interior", name: "Administração" },
+};
+
+/** Opening general and cabinet, one set per crown. */
+export const STARTER_COMMAND = {
+  aurelia: {
+    trait: "defesa",
+    cabinet: { fazenda: "arrecadador", guerra: "intendente", exterior: "conciliador", interior: "povoador" },
+  },
+  bravante: {
+    trait: "ataque",
+    cabinet: { fazenda: "tesoureiro", guerra: "armeiro", exterior: "emissario", interior: "construtor" },
+  },
+  cerdanha: {
+    trait: "moral",
+    cabinet: { fazenda: "poupador", guerra: "logistico", exterior: "protocolista", interior: "administrador" },
+  },
+  douralia: {
+    trait: "marcha",
+    cabinet: { fazenda: "arrecadador", guerra: "armeiro", exterior: "conciliador", interior: "construtor" },
+  },
+  estiria: {
+    trait: "defesa",
+    cabinet: { fazenda: "tesoureiro", guerra: "intendente", exterior: "emissario", interior: "administrador" },
+  },
+};
+
+/** Names drawn for generais, marechais and ministros. `g` is the grammatical gender. */
+export const OFFICER_NAMES = [
+  { name: "Inácio Varela", g: "m" },
+  { name: "Tomás Lacerda", g: "m" },
+  { name: "Rui de Montemor", g: "m" },
+  { name: "Duarte Sampaio", g: "m" },
+  { name: "Nuno Barreto", g: "m" },
+  { name: "Álvaro Mendonça", g: "m" },
+  { name: "Heitor Bragança", g: "m" },
+  { name: "Gaspar Linhares", g: "m" },
+  { name: "Martim Queirós", g: "m" },
+  { name: "Baltasar Covilhã", g: "m" },
+  { name: "Mem Rodrigues", g: "m" },
+  { name: "Brás Castelo", g: "m" },
+  { name: "Helena Quental", g: "f" },
+  { name: "Beatriz Caldeira", g: "f" },
+  { name: "Catarina Velasco", g: "f" },
+  { name: "Leonor Pacheco", g: "f" },
+  { name: "Isabel de Serpa", g: "f" },
+  { name: "Madalena Fróis", g: "f" },
+  { name: "Teresa Gouveia", g: "f" },
+  { name: "Constança Meireles", g: "f" },
+  { name: "Filipa Noronha", g: "f" },
+  { name: "Violante Borges", g: "f" },
+  { name: "Brites Almeida", g: "f" },
+  { name: "Joana Santarém", g: "f" },
+];
+
+function percentMore(mult) {
+  return `${Math.round((mult - 1) * 100)}%`;
+}
+
+function percentLess(mult) {
+  return `${Math.round((1 - mult) * 100)}%`;
+}
+
+export function describeCommandTrait(traitId, rank) {
+  const e = COMMAND_EFFECT;
+  if (rank === "marechal") {
+    if (traitId === "ataque") {
+      return `Todos os exércitos causam ${percentMore(e.marshalDeal)} mais dano. No exército do marechal, o bônus sobe mais ${percentMore(e.marshalPersonalDeal)}.`;
+    }
+    if (traitId === "defesa") {
+      return `Todos os exércitos sofrem ${percentLess(e.marshalTake)} menos dano. No exército do marechal, a redução sobe mais ${percentLess(e.marshalPersonalTake)}.`;
+    }
+    if (traitId === "moral") {
+      return `Toda retirada custa ${percentLess(e.marshalRetreat)} menos vida. No exército do marechal, a retirada custa ${percentLess(e.marshalArmyRetreat)} menos e a tropa abaixo da metade da vida causa ${percentMore(e.woundedDeal)} mais dano.`;
+    }
+    if (traitId === "marcha") {
+      return `A manutenção das tropas cai ${percentLess(e.marshalUpkeep)}. No exército do marechal, se a primeira marcha do turno não entrar em batalha nem ocupar terra inimiga, há outra marcha.`;
+    }
+  }
+  if (traitId === "ataque") return `O exército causa ${percentMore(e.generalDeal)} mais dano.`;
+  if (traitId === "defesa") return `O exército sofre ${percentLess(e.generalTake)} menos dano.`;
+  if (traitId === "moral") {
+    return `A retirada deste exército custa ${percentLess(e.generalRetreat)} menos vida. Tropa abaixo da metade da vida causa ${percentMore(e.woundedDeal)} mais dano.`;
+  }
+  if (traitId === "marcha") {
+    return "Se a primeira marcha do turno não entrar em batalha nem ocupar terra inimiga, o exército marcha outra vez.";
+  }
+  return "";
+}
+
+export function describeMinisterTrait(traitId) {
+  const trait = MINISTER_TRAITS[traitId];
+  const e = MINISTER_EFFECT;
+  if (!trait) return "";
+  if (traitId === "arrecadador") return `A renda de ouro sobe ${percentMore(e.goldIncome)}.`;
+  if (traitId === "tesoureiro") return `Os juros de um empréstimo novo caem ${Math.round(e.loanRate * 100)} pontos.`;
+  if (traitId === "poupador") return `A manutenção das tropas cai ${percentLess(e.upkeep)}.`;
+  if (traitId === "intendente") return `Recrutar custa ${percentLess(e.recruitMp)} menos mão de obra.`;
+  if (traitId === "armeiro") return `Recrutar custa ${percentLess(e.recruitGold)} menos ouro.`;
+  if (traitId === "logistico") return `Fora de batalha, cada tropa recupera ${e.healBonus} de vida a mais por turno.`;
+  if (traitId === "conciliador") return "Com fronteira, pacto ou aliança, e sem guerra, a relação sobe 1 a mais por turno.";
+  if (traitId === "emissario") {
+    return `Um pacto proposto por este país pede relação ${e.napRelation}, e uma aliança pede ${e.allianceRelation}. A paz tratada por este ministério deixa trégua de ${e.truce} turnos.`;
+  }
+  if (traitId === "protocolista") return `Propostas que chegam a este país ficam ${e.offerExtra} turnos a mais na mesa.`;
+  if (traitId === "construtor") {
+    return `Construir custa ${percentLess(e.buildGold)} menos ouro e, se levar mais de um turno, fica um turno mais curta.`;
+  }
+  if (traitId === "povoador") {
+    return `Fundar cidade custa ${e.foundDiscount} de ouro a menos e cada cidade fundada rende ${e.foundedMp} de mão de obra a mais.`;
+  }
+  if (traitId === "administrador") return `A renda de mão de obra sobe ${percentMore(e.mpIncome)}.`;
+  return trait.name;
+}
+
+export function traitsForPost(post) {
+  return Object.values(MINISTER_TRAITS).filter((trait) => trait.post === post);
+}
+
 /** Where each country starts a second army, on a real border. */
 export const BORDER_ARMY_PROVINCE = {
   aurelia: "p0_3",

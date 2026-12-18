@@ -71,6 +71,7 @@ app.innerHTML = `<main class="wrap">
       <li>Fundar custa ${CITY_RULES.foundGold} de ouro e ${CITY_RULES.foundMp} de mão de obra, na hora.</li>
       <li>Cada cidade fundada rende ${CITY_RULES.foundedGold} de ouro e ${CITY_RULES.foundedMp} de mão de obra por turno, além do que as obras dela produzirem.</li>
       <li>Os tipos de cidade são: ${esc(Object.values(CITY_KINDS).join(", "))}.</li>
+      <li>Na partida, um ministro do Interior pode reduzir o ouro da obra ou da fundação e encurtar a obra em um turno, se ela levar mais de um. Os números desta tabela são os custos sem esse ministro.</li>
     </ul>
     ${tables}
     <h2>Banco Mundial</h2>

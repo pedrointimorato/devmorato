@@ -380,6 +380,22 @@ p { margin: 0.35rem 0; }
   background: #fff;
 }
 .army-card.selected { background: #d9e8f8; }
+.tag.general { background: #f3e2b3; }
+.tag.marshal { background: #e4d4f5; }
+.tag.minister { background: #d9e6fb; }
+.command-block, .command-list, .cabinet { display: grid; gap: 0.45rem; }
+.officer, .ministry {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 0.5rem 0.6rem;
+  background: #fff;
+}
+.officer label {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0;
+}
+.trait-picks { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.3rem 0; }
 .army-actions, .raise-places { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .army-actions .small, .raise-places .small { min-height: 36px; }
 .qty { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin: 0.4rem 0; }
