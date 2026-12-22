@@ -1,8 +1,5 @@
 {
   "version": 1,
-  "include": [
-    "/blog",
-    "/blog/*"
-  ],
+  "include": ["/blog", "/blog/*", "/data", "/data/*"],
   "exclude": []
 }
