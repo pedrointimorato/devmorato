@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#1a120c">
+  <meta name="description" content="Visuaudi: oscilograma de voz personalizável, com temas de rádio antigo e visuais digitais. Tudo roda no navegador.">
+  <title>Visuaudi — Oscilograma de voz | intimorato.dev</title>
+  <link rel="stylesheet" href="../../site.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body class="theme-radio" data-theme="radio">
+  <nav class="site-nav" aria-label="Principal">
+    <ul>
+      <li><a class="brand" href="../../index.html">intimorato.dev</a></li>
+      <li><a href="../../index.html">Início</a></li>
+      <li><a href="../index.html">Projetos</a></li>
+      <li><a href="../benigma/index.html">Projeto Benigma</a></li>
+      <li><a href="index.html" aria-current="page">Visuaudi</a></li>
+    </ul>
+  </nav>
+
+  <main class="shell">
+    <header class="masthead">
+      <p class="eyebrow">Projeto Visuaudi · Oscilograma de voz</p>
+      <h1>Visuaudi</h1>
+      <p class="lede">Veja a forma da sua voz ao vivo. Temas de rádio antigo, tubo e osciloscópio, e também visuais digitais. Tudo acontece no navegador.</p>
+    </header>
+
+    <p id="status" class="status" role="status">Toque em Demonstração, Microfone ou Arquivo para começar.</p>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section class="source-bar" aria-label="Fonte de áudio">
+      <button type="button" id="btn-demo" class="src-btn" aria-pressed="false">Demonstração</button>
+      <button type="button" id="btn-mic" class="src-btn" aria-pressed="false">Microfone</button>
+      <label class="src-btn file-btn">
+        Arquivo
+        <input id="file-input" type="file" accept="audio/*">
+      </label>
+      <button type="button" id="btn-play" class="src-btn" hidden>Pausar</button>
+      <button type="button" id="btn-mute" class="src-btn" hidden>Silenciar</button>
+    </section>
+
+    <section class="stage-wrap" aria-label="Oscilograma">
+      <div class="cabinet">
+        <div class="dial-row" aria-hidden="true">
+          <span class="brand-plate">VISUAUD<span>I</span></span>
+          <span class="band">AM · 540–1600</span>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="scope" width="960" height="420"></canvas>
+          <div class="glass" aria-hidden="true"></div>
+        </div>
+        <div class="meter-row">
+          <div class="vu" aria-hidden="true">
+            <canvas id="vu" width="220" height="110"></canvas>
+            <span>VU</span>
+          </div>
+          <p class="readout" id="readout">fonte: — · 0 dB</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="themes" aria-labelledby="themes-title">
+      <h2 id="themes-title">Temas</h2>
+      <div class="theme-group">
+        <p class="group-label">Rádio e coisas antigas</p>
+        <div class="theme-row" role="list">
+          <button type="button" class="theme-chip" data-theme="radio" aria-pressed="true">Rádio 1948</button>
+          <button type="button" class="theme-chip" data-theme="fosforo" aria-pressed="false">Fósforo verde</button>
+          <button type="button" class="theme-chip" data-theme="ambar" aria-pressed="false">Âmbar valvulado</button>
+        </div>
+      </div>
+      <div class="theme-group">
+        <p class="group-label">Digitais</p>
+        <div class="theme-row" role="list">
+          <button type="button" class="theme-chip" data-theme="neon" aria-pressed="false">Neon cyber</button>
+          <button type="button" class="theme-chip" data-theme="terminal" aria-pressed="false">Terminal</button>
+          <button type="button" class="theme-chip" data-theme="minimal" aria-pressed="false">Minimal</button>
+          <button type="button" class="theme-chip" data-theme="glitch" aria-pressed="false">Glitch</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="controls" aria-labelledby="controls-title">
+      <h2 id="controls-title">Personalizar</h2>
+      <div class="control-grid">
+        <label>Cor do traço
+          <input id="line-color" type="color" value="#ffb347">
+        </label>
+        <label>Fundo
+          <input id="bg-color" type="color" value="#1a1008">
+        </label>
+        <label>Brilho
+          <input id="glow" type="range" min="0" max="40" value="18">
+        </label>
+        <label>Espessura
+          <input id="thickness" type="range" min="1" max="8" step="0.5" value="2.4">
+        </label>
+        <label>Ganho
+          <input id="gain" type="range" min="0.2" max="8" step="0.1" value="1.55">
+        </label>
+        <label>Janela de tempo
+          <input id="window" type="range" min="12" max="400" step="1" value="72">
+        </label>
+        <label>Persistência
+          <input id="persist" type="range" min="0" max="0.92" step="0.01" value="0.35">
+        </label>
+        <label>Estilo do traço
+          <select id="style">
+            <option value="line">Linha</option>
+            <option value="filled">Preenchido</option>
+            <option value="mirror">Espelhado</option>
+            <option value="dots">Pontos</option>
+            <option value="bars">Barras</option>
+          </select>
+        </label>
+      </div>
+      <div class="toggles">
+        <label class="check"><input id="grid" type="checkbox" checked> Grade</label>
+        <label class="check"><input id="spectrum" type="checkbox"> Espectro</label>
+        <label class="check"><input id="trigger" type="checkbox" checked> Disparo estável</label>
+      </div>
+      <div class="actions">
+        <button type="button" id="btn-export">Exportar PNG</button>
+        <button type="button" id="btn-save">Salvar ajustes</button>
+        <button type="button" id="btn-load">Carregar ajustes</button>
+        <button type="button" id="btn-reset">Voltar ao tema</button>
+      </div>
+    </section>
+  </main>
+
+  <noscript>
+    <p class="error">O Visuaudi precisa de JavaScript para desenhar o oscilograma.</p>
+  </noscript>
+  <script src="app.js"></script>
+</body>
+</html>
