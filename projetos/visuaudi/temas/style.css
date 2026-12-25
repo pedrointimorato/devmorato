@@ -200,6 +200,11 @@ body {
 
 .radio-cathedral .arch { padding: 0.4rem 0.3rem 0; }
 
+.radio-cathedral .brand-plate {
+  margin-left: 2.4rem;
+  margin-top: 0.2rem;
+}
+
 .radio-cathedral .visor {
   height: auto;
   border-radius: 78px 78px 8px 8px;
@@ -374,4 +379,5 @@ body {
   .shell { padding: 0.7rem 0.7rem 2.4rem; }
   .radio-cathedral .set { border-radius: 64px 64px 14px 14px; }
   .radio-cathedral .visor { border-radius: 52px 52px 8px 8px; }
+  .radio-cathedral .brand-plate { margin-left: 1.9rem; }
 }
