@@ -123,6 +123,14 @@
     scope: document.getElementById("scope"),
     vu: document.getElementById("vu"),
     readout: document.getElementById("readout"),
+    faceKnobs: document.getElementById("face-knobs"),
+    facePlay: document.getElementById("face-play"),
+    faceMute: document.getElementById("face-mute"),
+    footerMode: document.getElementById("footer-mode"),
+    recordMode: document.getElementById("record-mode"),
+    btnRecord: document.getElementById("btn-record"),
+    recIndicator: document.getElementById("rec-indicator"),
+    recTime: document.getElementById("rec-time"),
     lineColor: document.getElementById("line-color"),
     bgColor: document.getElementById("bg-color"),
     glow: document.getElementById("glow"),
@@ -149,6 +157,8 @@
     sourceLabel: "—",
     muted: false,
     playing: false,
+    footerMode: "text",
+    recordMode: "visor",
     ...cloneTheme("radio"),
   };
 
@@ -156,6 +166,7 @@
   let analyser = null;
   let masterGain = null;
   let monitorGain = null;
+  let recordDest = null;
   let captureNode = null;
   let workletReady = false;
   let micStream = null;
@@ -166,6 +177,13 @@
   let raf = 0;
   let lastVu = 0;
   let glitchTick = 0;
+  let recorder = null;
+  let recordChunks = [];
+  let recordMime = "";
+  let recordStartedAt = 0;
+  let recordTimer = 0;
+  let panelCanvas = null;
+  let panelCtx = null;
 
   const ring = new Float32Array(RING);
   let ringWrite = 0;
@@ -221,6 +239,9 @@
     els.grid.checked = !!state.grid;
     els.spectrum.checked = !!state.spectrum;
     els.trigger.checked = !!state.trigger;
+    els.footerMode.value = state.footerMode === "knobs" ? "knobs" : "text";
+    els.recordMode.value = state.recordMode === "painel" ? "painel" : "visor";
+    applyFooterMode();
   }
 
   function readControls() {
@@ -235,13 +256,42 @@
     state.grid = els.grid.checked;
     state.spectrum = els.spectrum.checked;
     state.trigger = els.trigger.checked;
+    state.footerMode = els.footerMode.value === "knobs" ? "knobs" : "text";
+    state.recordMode = els.recordMode.value === "painel" ? "painel" : "visor";
+    applyFooterMode();
+  }
+
+  function applyFooterMode() {
+    const knobs = state.footerMode === "knobs";
+    els.readout.hidden = knobs;
+    els.faceKnobs.hidden = !knobs;
+    syncFaceButtons();
+  }
+
+  function syncFaceButtons() {
+    const canPause = state.source === "demo" || state.source === "file";
+    els.facePlay.disabled = state.source === "mic";
+    if (state.source === "mic") els.facePlay.textContent = "Ao vivo";
+    else if (state.playing) els.facePlay.textContent = "Pausar";
+    else els.facePlay.textContent = "Retomar";
+    els.faceMute.textContent = state.muted ? "Com som" : "Silenciar";
+    els.faceMute.disabled = state.source === "mic";
+    if (!canPause && state.source !== "mic" && state.source !== "none") {
+      els.facePlay.disabled = false;
+    }
   }
 
   function applyTheme(id, keepTweaks) {
     if (!THEMES[id]) return;
     state.theme = id;
     applyThemeChrome(id);
-    if (!keepTweaks) Object.assign(state, cloneTheme(id));
+    if (!keepTweaks) {
+      const footerMode = state.footerMode;
+      const recordMode = state.recordMode;
+      Object.assign(state, cloneTheme(id));
+      state.footerMode = footerMode === "knobs" ? "knobs" : "text";
+      state.recordMode = recordMode === "painel" ? "painel" : "visor";
+    }
     syncControls();
   }
 
@@ -260,6 +310,8 @@
       grid: state.grid,
       spectrum: state.spectrum,
       trigger: state.trigger,
+      footerMode: state.footerMode,
+      recordMode: state.recordMode,
     };
   }
 
@@ -279,6 +331,8 @@
       grid: data.grid !== undefined ? !!data.grid : state.grid,
       spectrum: data.spectrum !== undefined ? !!data.spectrum : state.spectrum,
       trigger: data.trigger !== undefined ? !!data.trigger : state.trigger,
+      footerMode: data.footerMode === "knobs" ? "knobs" : "text",
+      recordMode: data.recordMode === "painel" ? "painel" : "visor",
     });
     syncControls();
     return true;
@@ -315,6 +369,8 @@
       masterGain.connect(analyser);
       analyser.connect(monitorGain);
       monitorGain.connect(audioCtx.destination);
+      recordDest = audioCtx.createMediaStreamDestination();
+      analyser.connect(recordDest);
       await setupCapture();
     }
     if (audioCtx.state === "suspended") await audioCtx.resume();
@@ -361,6 +417,7 @@
       micStream = null;
     }
     state.playing = false;
+    syncFaceButtons();
   }
 
   function connectSource(node) {
@@ -410,6 +467,7 @@
     els.btnPlay.hidden = false;
     els.btnPlay.textContent = "Pausar";
     els.btnMute.hidden = false;
+    syncFaceButtons();
   }
 
   async function startDemo() {
@@ -452,6 +510,7 @@
       els.btnMute.hidden = true;
       setPressed("mic");
       setStatus("Microfone ativo. Fale perto do aparelho.");
+      syncFaceButtons();
     } catch (err) {
       const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
       try {
@@ -497,6 +556,7 @@
       stopCurrent();
       els.btnPlay.textContent = "Tocar";
       setStatus("Áudio pausado. O último traço permanece na tela.");
+      syncFaceButtons();
     } else if (state.source === "demo" && demoBuffer) {
       startBuffer(demoBuffer, true);
       setStatus("Sinal de demonstração: voz sintetizada em loop.");
@@ -512,6 +572,15 @@
       monitorGain.gain.value = state.muted || state.source === "mic" ? 0 : 0.9;
     }
     els.btnMute.textContent = state.muted ? "Ouvir" : "Silenciar";
+    syncFaceButtons();
+  }
+
+  function faceTogglePlay() {
+    if (state.source === "none") {
+      startDemo().catch(showStartError);
+      return;
+    }
+    togglePlay();
   }
 
   function resizeCanvas(canvas, ctx) {
@@ -696,9 +765,10 @@
       ambar: "#1a1008",
     };
     vuCtx.fillStyle = vuFace[state.theme] || "#1a140c";
+    const radius = Math.min(w * 0.46, Math.max(24, h - 16));
     vuCtx.beginPath();
-    vuCtx.moveTo(8, h - 8);
-    vuCtx.arc(w / 2, h - 8, w * 0.46, Math.PI, 0);
+    vuCtx.moveTo(w / 2 - radius, h - 8);
+    vuCtx.arc(w / 2, h - 8, radius, Math.PI, 0);
     vuCtx.closePath();
     vuCtx.fill();
     vuCtx.strokeStyle = state.lineColor;
@@ -715,14 +785,18 @@
     vuCtx.lineWidth = 2.4;
     vuCtx.beginPath();
     vuCtx.moveTo(cx, cy);
-    vuCtx.lineTo(cx + Math.cos(ang) * w * 0.4, cy + Math.sin(ang) * w * 0.4);
+    vuCtx.lineTo(cx + Math.cos(ang) * radius * 0.86, cy + Math.sin(ang) * radius * 0.86);
     vuCtx.stroke();
 
-    vuCtx.fillStyle = hexToRgba(state.lineColor, 0.85);
-    vuCtx.font = "11px Courier New, monospace";
-    vuCtx.fillText("-20", 14, h - 18);
-    vuCtx.fillText("0", w / 2 - 6, 18);
-    vuCtx.fillText("+3", w - 28, h - 18);
+    vuCtx.fillStyle = hexToRgba(state.lineColor, 0.9);
+    vuCtx.font = Math.max(10, Math.round(w * 0.055)) + "px Courier New, monospace";
+    vuCtx.textAlign = "center";
+    vuCtx.textBaseline = "middle";
+    vuCtx.fillText("-20", cx - radius * 0.62, cy - radius * 0.22);
+    vuCtx.fillText("0", cx, cy - radius * 0.72);
+    vuCtx.fillText("+3", cx + radius * 0.62, cy - radius * 0.22);
+    vuCtx.textAlign = "start";
+    vuCtx.textBaseline = "alphabetic";
   }
 
   function drawFrame() {
@@ -768,6 +842,347 @@
     drawVu(rms);
     const db = (20 * Math.log10(rms + 1e-6)).toFixed(1);
     els.readout.textContent = `fonte: ${state.sourceLabel} · ${db} dB · ${state.windowMs} ms`;
+    if (recorder && state.recordMode === "painel") drawPanel();
+  }
+
+  function recordingSupported() {
+    return !!(
+      window.MediaRecorder &&
+      window.HTMLCanvasElement &&
+      HTMLCanvasElement.prototype.captureStream &&
+      window.AudioContext &&
+      AudioContext.prototype.createMediaStreamDestination
+    );
+  }
+
+  function pickRecordMime() {
+    const types = [
+      "video/mp4",
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm",
+    ];
+    for (let i = 0; i < types.length; i++) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
+    }
+    return "";
+  }
+
+  function formatRecordTime(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const m = String(Math.floor(total / 60)).padStart(2, "0");
+    const s = String(total % 60).padStart(2, "0");
+    return m + ":" + s;
+  }
+
+  function solidCssColor(value, fallback) {
+    const v = (value || "").trim();
+    if (!v || v === "transparent" || v === "rgba(0, 0, 0, 0)") return fallback;
+    if (v.charAt(0) === "#" || v.indexOf("rgb") === 0 || v.indexOf("hsl") === 0) return v;
+    return fallback;
+  }
+
+  function themePaint() {
+    const body = getComputedStyle(document.body);
+    const cabinet = getComputedStyle(document.querySelector(".cabinet"));
+    const pageFallback = {
+      radio: "#2a1a10",
+      fosforo: "#0c120e",
+      ambar: "#1a120c",
+      neon: "#070814",
+      terminal: "#020802",
+      minimal: "#f4f1ea",
+      glitch: "#120814",
+    };
+    const cabinetFallback = {
+      radio: "#3d2616",
+      fosforo: "#121a13",
+      ambar: "#2a1a10",
+      neon: "#0a0e1c",
+      terminal: "#041004",
+      minimal: "#fffdf8",
+      glitch: "#1a0c20",
+    };
+    return {
+      page: solidCssColor(body.backgroundColor, solidCssColor(body.getPropertyValue("--page"), pageFallback[state.theme] || "#1a120c")),
+      ink: body.color || "#f6ead4",
+      muted: body.getPropertyValue("--muted").trim() || "#d7c2a2",
+      accent: body.getPropertyValue("--accent").trim() || state.lineColor,
+      cabinet: solidCssColor(cabinet.backgroundColor, solidCssColor(body.getPropertyValue("--panel"), cabinetFallback[state.theme] || "#2a1a10")),
+      cabinetImage: cabinet.backgroundImage || "none",
+      border: cabinet.borderTopColor || "#c9a36a",
+      btn: body.getPropertyValue("--btn").trim() || "#3b2718",
+      btnInk: body.getPropertyValue("--btn-ink").trim() || "#f6ead4",
+    };
+  }
+
+  function fillCabinetFace(ctx, w, h, paint) {
+    if (state.theme === "radio") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#6b4428");
+      g.addColorStop(0.18, "#3d2616");
+      g.addColorStop(1, "#2a1a10");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "fosforo") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#1a241c");
+      g.addColorStop(1, "#0e140f");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "ambar") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#3a2416");
+      g.addColorStop(1, "#1c120c");
+      ctx.fillStyle = g;
+      return;
+    }
+    ctx.fillStyle = paint.cabinet;
+  }
+
+  function boxOf(el, origin) {
+    const r = el.getBoundingClientRect();
+    return {
+      x: r.left - origin.left,
+      y: r.top - origin.top,
+      w: r.width,
+      h: r.height,
+    };
+  }
+
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  function drawPanel() {
+    if (!panelCanvas) {
+      panelCanvas = document.createElement("canvas");
+      panelCanvas.setAttribute("aria-hidden", "true");
+      panelCanvas.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none;";
+      document.body.appendChild(panelCanvas);
+      panelCtx = panelCanvas.getContext("2d");
+    }
+    const cabinet = document.querySelector(".cabinet");
+    const origin = cabinet.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.round(origin.width));
+    const h = Math.max(240, Math.round(origin.height));
+    const recording = !!(recorder && recorder.state === "recording");
+    if (!recording && (panelCanvas.width !== Math.round(w * dpr) || panelCanvas.height !== Math.round(h * dpr))) {
+      panelCanvas.width = Math.round(w * dpr);
+      panelCanvas.height = Math.round(h * dpr);
+    }
+    const drawW = panelCanvas.width / dpr;
+    const drawH = panelCanvas.height / dpr;
+    panelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const paint = themePaint();
+    panelCtx.fillStyle = paint.page;
+    panelCtx.fillRect(0, 0, drawW, drawH);
+    fillCabinetFace(panelCtx, drawW, drawH, paint);
+    panelCtx.strokeStyle = paint.border;
+    panelCtx.lineWidth = 2;
+    drawRoundRect(panelCtx, 1, 1, drawW - 2, drawH - 2, 18);
+    panelCtx.fill();
+    panelCtx.stroke();
+
+    const dial = document.querySelector(".dial-row");
+    if (dial && !dial.hidden) {
+      const brand = document.querySelector(".brand-plate");
+      const band = document.querySelector(".band");
+      const brandBox = boxOf(brand, origin);
+      const bandBox = boxOf(band, origin);
+      panelCtx.font = "700 13px Palatino, Georgia, serif";
+      panelCtx.textBaseline = "middle";
+      if ("letterSpacing" in panelCtx) panelCtx.letterSpacing = "0.28em";
+      panelCtx.fillStyle = paint.ink;
+      panelCtx.fillText("VISUAUD", brandBox.x, brandBox.y + brandBox.h / 2);
+      const visuaudW = panelCtx.measureText("VISUAUD").width;
+      panelCtx.fillStyle = paint.accent;
+      panelCtx.fillText("I", brandBox.x + visuaudW, brandBox.y + brandBox.h / 2);
+      if ("letterSpacing" in panelCtx) panelCtx.letterSpacing = "0px";
+      panelCtx.fillStyle = paint.muted;
+      panelCtx.font = "12px Courier New, monospace";
+      panelCtx.textAlign = "right";
+      panelCtx.fillText(band.textContent, bandBox.x + bandBox.w, bandBox.y + bandBox.h / 2);
+      panelCtx.textAlign = "start";
+    }
+
+    const scopeBox = boxOf(els.scope, origin);
+    panelCtx.drawImage(els.scope, scopeBox.x, scopeBox.y, scopeBox.w, scopeBox.h);
+
+    const vu = document.querySelector(".vu");
+    if (vu && !vu.hidden) {
+      const vuBox = boxOf(els.vu, origin);
+      panelCtx.drawImage(els.vu, vuBox.x, vuBox.y, vuBox.w, vuBox.h);
+      const vuLabel = vu.querySelector("span");
+      if (vuLabel) {
+        const labelBox = boxOf(vuLabel, origin);
+        panelCtx.fillStyle = paint.muted;
+        panelCtx.font = "11px Courier New, monospace";
+        panelCtx.textAlign = "center";
+        panelCtx.textBaseline = "middle";
+        panelCtx.fillText("VU", labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
+        panelCtx.textAlign = "start";
+      }
+    }
+
+    const vintage = state.theme === "radio" || state.theme === "fosforo" || state.theme === "ambar";
+    if (state.footerMode === "knobs") {
+      [els.facePlay, els.faceMute].forEach((btn) => {
+        const b = boxOf(btn, origin);
+        panelCtx.beginPath();
+        if (vintage) {
+          const cx = b.x + b.w / 2;
+          const cy = b.y + b.h / 2;
+          const radius = Math.min(b.w, b.h) / 2;
+          const knob = panelCtx.createRadialGradient(cx - radius * 0.3, cy - radius * 0.35, radius * 0.1, cx, cy, radius);
+          if (state.theme === "fosforo") {
+            knob.addColorStop(0, "#d7ffd0");
+            knob.addColorStop(0.46, "#3d8a38");
+            knob.addColorStop(1, "#102010");
+          } else if (state.theme === "ambar") {
+            knob.addColorStop(0, "#ffe0b0");
+            knob.addColorStop(0.46, "#b86a1c");
+            knob.addColorStop(1, "#3a1c08");
+          } else {
+            knob.addColorStop(0, "#f0d7a8");
+            knob.addColorStop(0.44, "#8a6230");
+            knob.addColorStop(1, "#3a2414");
+          }
+          panelCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+          panelCtx.fillStyle = knob;
+          panelCtx.fill();
+          panelCtx.fillStyle = state.theme === "fosforo" ? "#041004" : "#1a120c";
+        } else {
+          drawRoundRect(panelCtx, b.x, b.y, b.w, b.h, state.theme === "minimal" ? 999 : 10);
+          panelCtx.fillStyle = paint.btn;
+          panelCtx.fill();
+          panelCtx.strokeStyle = paint.border;
+          panelCtx.stroke();
+          panelCtx.fillStyle = paint.btnInk;
+        }
+        panelCtx.font = "700 11px sans-serif";
+        panelCtx.textAlign = "center";
+        panelCtx.textBaseline = "middle";
+        panelCtx.fillText(btn.textContent, b.x + b.w / 2, b.y + b.h / 2);
+      });
+      panelCtx.textAlign = "start";
+    } else if (!els.readout.hidden) {
+      const rb = boxOf(els.readout, origin);
+      panelCtx.fillStyle = paint.muted;
+      panelCtx.font = "12px Courier New, monospace";
+      panelCtx.textAlign = "right";
+      panelCtx.textBaseline = "middle";
+      panelCtx.fillText(els.readout.textContent, rb.x + rb.w, rb.y + rb.h / 2);
+      panelCtx.textAlign = "start";
+    }
+    panelCtx.textBaseline = "alphabetic";
+  }
+
+  async function startRecording() {
+    setError("");
+    if (!recordingSupported()) {
+      setError("Este navegador não grava vídeo com áudio. Tente um Chrome, Edge ou Firefox atualizado.");
+      return;
+    }
+    try {
+      if (state.source === "none") await startDemo();
+      else await ensureAudio();
+    } catch (err) {
+      setError(err && err.message ? err.message : "Não foi possível iniciar o áudio para gravar.");
+      return;
+    }
+    if (!recordDest) {
+      setError("Não foi possível ligar o áudio à gravação.");
+      return;
+    }
+    readControls();
+    if (state.recordMode === "painel") drawPanel();
+    const canvas = state.recordMode === "painel" ? panelCanvas : els.scope;
+    let videoStream;
+    try {
+      videoStream = canvas.captureStream(30);
+    } catch (_) {
+      setError("Este navegador não consegue capturar o visor em vídeo.");
+      return;
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const mixed = new MediaStream([
+      ...videoStream.getVideoTracks(),
+      ...recordDest.stream.getAudioTracks(),
+    ]);
+    recordMime = pickRecordMime();
+    recordChunks = [];
+    try {
+      recorder = recordMime ? new MediaRecorder(mixed, { mimeType: recordMime }) : new MediaRecorder(mixed);
+    } catch (_) {
+      setError("Este navegador não conseguiu iniciar a gravação de vídeo.");
+      recorder = null;
+      return;
+    }
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size) recordChunks.push(ev.data);
+    };
+    recorder.onstop = () => {
+      const type = (recorder && recorder.mimeType) || recordMime || "video/webm";
+      const blob = new Blob(recordChunks, { type });
+      videoStream.getTracks().forEach((track) => track.stop());
+      recorder = null;
+      stopRecordUi();
+      if (!blob.size) {
+        setError("A gravação ficou vazia. Tente de novo com o áudio tocando.");
+        return;
+      }
+      const ext = type.indexOf("mp4") >= 0 ? "mp4" : "webm";
+      const link = document.createElement("a");
+      link.download = "visuaudi-gravacao." + ext;
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+      setStatus("Vídeo gravado e baixado.");
+    };
+    recorder.start(250);
+    recordStartedAt = Date.now();
+    els.btnRecord.textContent = "Parar gravação";
+    els.btnRecord.setAttribute("aria-pressed", "true");
+    els.recordMode.disabled = true;
+    els.recIndicator.hidden = false;
+    els.recTime.textContent = "00:00";
+    recordTimer = window.setInterval(() => {
+      els.recTime.textContent = formatRecordTime(Date.now() - recordStartedAt);
+    }, 250);
+    setStatus(state.recordMode === "painel" ? "Gravando o painel inteiro com áudio." : "Gravando o visor com áudio.");
+  }
+
+  function stopRecordUi() {
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = 0;
+    }
+    els.btnRecord.textContent = "Gravar vídeo";
+    els.btnRecord.setAttribute("aria-pressed", "false");
+    els.recordMode.disabled = false;
+    els.recIndicator.hidden = true;
+  }
+
+  function stopRecording() {
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    else stopRecordUi();
+  }
+
+  function toggleRecording() {
+    if (recorder && recorder.state === "recording") stopRecording();
+    else startRecording().catch(showStartError);
   }
 
   function exportPng() {
@@ -811,17 +1226,24 @@
     });
     els.btnPlay.addEventListener("click", togglePlay);
     els.btnMute.addEventListener("click", toggleMute);
+    els.facePlay.addEventListener("click", faceTogglePlay);
+    els.faceMute.addEventListener("click", toggleMute);
+    els.btnRecord.addEventListener("click", toggleRecording);
     document.querySelectorAll(".theme-chip").forEach((btn) => {
       btn.addEventListener("click", () => applyTheme(btn.dataset.theme, false));
     });
-    ["lineColor", "bgColor", "glow", "thickness", "gain", "window", "persist", "style", "grid", "spectrum", "trigger"].forEach((id) => {
+    ["lineColor", "bgColor", "glow", "thickness", "gain", "window", "persist", "style", "grid", "spectrum", "trigger", "footerMode", "recordMode"].forEach((id) => {
       els[id].addEventListener("input", readControls);
       els[id].addEventListener("change", readControls);
     });
     els.btnExport.addEventListener("click", exportPng);
     els.btnSave.addEventListener("click", saveSettings);
     els.btnLoad.addEventListener("click", loadSettings);
-    els.btnReset.addEventListener("click", () => applyTheme(state.theme, false));
+    els.btnReset.addEventListener("click", () => {
+      state.footerMode = "text";
+      state.recordMode = "visor";
+      applyTheme(state.theme, false);
+    });
     window.addEventListener("resize", () => {});
   }
 
