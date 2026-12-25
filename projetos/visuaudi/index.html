@@ -43,6 +43,18 @@
       </label>
       <button type="button" id="btn-play" class="src-btn" hidden>Pausar</button>
       <button type="button" id="btn-mute" class="src-btn" hidden>Silenciar</button>
+      <button type="button" id="btn-record" class="src-btn">Gravar vídeo</button>
+      <label class="record-mode">
+        <span>Vídeo</span>
+        <select id="record-mode">
+          <option value="visor">Só o visor</option>
+          <option value="painel">Painel inteiro</option>
+        </select>
+      </label>
+      <p id="rec-indicator" class="rec-indicator" hidden aria-live="polite">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span id="rec-time">00:00</span>
+      </p>
     </section>
 
     <section class="stage-wrap" aria-label="Oscilograma">
@@ -61,6 +73,10 @@
             <span>VU</span>
           </div>
           <p class="readout" id="readout">fonte: — · 0 dB</p>
+          <div class="face-knobs" id="face-knobs" hidden>
+            <button type="button" class="face-btn" id="face-play">Pausar</button>
+            <button type="button" class="face-btn" id="face-mute">Silenciar</button>
+          </div>
         </div>
       </div>
     </section>
@@ -117,6 +133,12 @@
             <option value="mirror">Espelhado</option>
             <option value="dots">Pontos</option>
             <option value="bars">Barras</option>
+          </select>
+        </label>
+        <label>Rodapé do visor
+          <select id="footer-mode">
+            <option value="text">Texto da fonte</option>
+            <option value="knobs">Dois botões</option>
           </select>
         </label>
       </div>
