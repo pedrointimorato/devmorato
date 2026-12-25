@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1a120c">
+  <meta name="description" content="Rádios Visuaudi: cada aparelho emoldura o espectro e a forma de onda da voz. Tudo roda no navegador.">
+  <title>Temas de rádio — Visuaudi | intimorato.dev</title>
+  <link rel="stylesheet" href="../../../site.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <nav class="site-nav" aria-label="Principal">
+    <ul>
+      <li><a class="brand" href="../../../index.html">intimorato.dev</a></li>
+      <li><a href="../../../index.html">Início</a></li>
+      <li><a href="../../index.html">Projetos</a></li>
+      <li><a href="../../benigma/index.html">Projeto Benigma</a></li>
+      <li><a href="../index.html">Visuaudi</a></li>
+      <li><a href="index.html" aria-current="page">Temas</a></li>
+    </ul>
+  </nav>
+
+  <main class="shell">
+    <header class="masthead">
+      <p class="eyebrow">Visuaudi · Temas de rádio</p>
+      <h1>Rádios com espectro</h1>
+      <p class="lede">Quatro aparelhos, cada um com corpo, sintonizador e botões. O mesmo áudio alimenta todos os visores: demonstração, microfone ou arquivo.</p>
+      <p class="back"><a href="../index.html">Voltar ao oscilograma</a></p>
+    </header>
+
+    <p id="status" class="status" role="status">Toque em Demonstração, Microfone ou Arquivo para começar.</p>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section class="source-bar" aria-label="Fonte de áudio">
+      <button type="button" id="btn-demo" class="src-btn" aria-pressed="false">Demonstração</button>
+      <button type="button" id="btn-mic" class="src-btn" aria-pressed="false">Microfone</button>
+      <label class="src-btn file-btn">
+        Arquivo
+        <input id="file-input" type="file" accept="audio/*">
+      </label>
+      <button type="button" id="btn-play" class="src-btn" hidden>Pausar</button>
+      <button type="button" id="btn-mute" class="src-btn" hidden>Silenciar</button>
+    </section>
+
+    <section class="radios" aria-label="Rádios">
+      <article class="radio radio-cathedral" data-radio="catedral">
+        <div class="set">
+          <div class="arch">
+            <p class="brand-plate">CATEDRAL</p>
+            <div class="visor">
+              <canvas width="420" height="220" aria-label="Visor da Catedral 1938"></canvas>
+              <div class="cloth" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div class="dial" aria-hidden="true">
+            <div class="scale"><span>55</span><span>80</span><span>110</span><span>140</span><span>160</span></div>
+            <div class="needle"></div>
+            <p class="band">ONDAS MÉDIAS · 1938</p>
+          </div>
+          <div class="knobs">
+            <button type="button" class="knob power" aria-pressed="true">Liga</button>
+            <button type="button" class="knob mode" aria-pressed="true">Espectro</button>
+            <button type="button" class="knob tone">Tom</button>
+          </div>
+        </div>
+        <h2>Catedral 1938</h2>
+        <p>Rádio de mesa em madeira, arco ogival e tecido no alto-falante. Espectro âmbar atrás da grade.</p>
+      </article>
+
+      <article class="radio radio-bakelite" data-radio="baquelite">
+        <div class="set">
+          <div class="face">
+            <p class="brand-plate">VALVULADO</p>
+            <div class="visor">
+              <canvas width="420" height="200" aria-label="Visor do Baquelite 1954"></canvas>
+            </div>
+            <div class="dial round" aria-hidden="true">
+              <div class="needle"></div>
+              <span>kHz</span>
+            </div>
+          </div>
+          <div class="knobs">
+            <button type="button" class="knob power" aria-pressed="true">Liga</button>
+            <button type="button" class="knob mode" aria-pressed="false">Onda</button>
+            <button type="button" class="knob tone">Tom</button>
+          </div>
+        </div>
+        <h2>Baquelite 1954</h2>
+        <p>Caixa arredondada de baquelite, mostrador circular e visor creme. Começa na forma de onda.</p>
+      </article>
+
+      <article class="radio radio-transistor" data-radio="transistor">
+        <div class="set">
+          <div class="antenna" aria-hidden="true"></div>
+          <div class="top-dial" aria-hidden="true">
+            <div class="scale"><span>FM</span><span>88</span><span>98</span><span>108</span></div>
+            <div class="needle"></div>
+          </div>
+          <div class="visor">
+            <canvas width="360" height="180" aria-label="Visor do Transistor 1967"></canvas>
+            <div class="perf" aria-hidden="true"></div>
+          </div>
+          <div class="knobs">
+            <button type="button" class="knob power" aria-pressed="true">Liga</button>
+            <button type="button" class="knob mode" aria-pressed="true">Espectro</button>
+            <button type="button" class="knob tone">Tom</button>
+          </div>
+        </div>
+        <h2>Transistor 1967</h2>
+        <p>Portátil com antena, courino verde e alto-falante perfurado. Espectro em fósforo claro.</p>
+      </article>
+
+      <article class="radio radio-digital" data-radio="digital">
+        <div class="set">
+          <div class="lcd-head">
+            <span class="brand-plate">VISUAUD<span>I</span></span>
+            <span class="band">DIGITAL</span>
+          </div>
+          <div class="visor">
+            <canvas width="420" height="200" aria-label="Visor do painel digital"></canvas>
+          </div>
+          <div class="dial slim" aria-hidden="true">
+            <div class="needle"></div>
+          </div>
+          <div class="knobs">
+            <button type="button" class="knob power" aria-pressed="true">Liga</button>
+            <button type="button" class="knob mode" aria-pressed="true">Espectro</button>
+            <button type="button" class="knob tone">Tom</button>
+          </div>
+        </div>
+        <h2>Painel digital</h2>
+        <p>Aparelho moderno, visor LCD ciano e botões retos. O espectro acompanha o mesmo áudio dos outros rádios.</p>
+      </article>
+    </section>
+  </main>
+
+  <noscript>
+    <p class="error">Esta página precisa de JavaScript para desenhar os espectros.</p>
+  </noscript>
+  <script src="app.js"></script>
+</body>
+</html>
