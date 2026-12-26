@@ -110,6 +110,82 @@
       scanlines: false,
       vu: false,
     },
+    walkie: {
+      lineColor: "#c9d36a",
+      background: "#141a10",
+      glow: 4,
+      thickness: 1.7,
+      gain: 1.6,
+      windowMs: 68,
+      persist: 0.08,
+      style: "line",
+      grid: true,
+      spectrum: false,
+      trigger: true,
+      scanlines: false,
+      lcd: true,
+      vu: true,
+    },
+    px: {
+      lineColor: "#ff6a2a",
+      background: "#160806",
+      glow: 16,
+      thickness: 2.3,
+      gain: 1.55,
+      windowMs: 74,
+      persist: 0.3,
+      style: "line",
+      grid: true,
+      spectrum: false,
+      trigger: true,
+      scanlines: true,
+      vu: true,
+    },
+    vhf: {
+      lineColor: "#5ce1ff",
+      background: "#061018",
+      glow: 14,
+      thickness: 1.9,
+      gain: 1.5,
+      windowMs: 60,
+      persist: 0.18,
+      style: "line",
+      grid: true,
+      spectrum: false,
+      trigger: true,
+      scanlines: true,
+      vu: true,
+    },
+    base: {
+      lineColor: "#8dffc4",
+      background: "#0b1014",
+      glow: 10,
+      thickness: 1.6,
+      gain: 1.45,
+      windowMs: 84,
+      persist: 0.22,
+      style: "line",
+      grid: true,
+      spectrum: true,
+      trigger: true,
+      scanlines: false,
+      fineGrid: true,
+      vu: true,
+    },
+  };
+
+  const THEME_CHROME = {
+    radio: { brand: "VISUAUD", accent: "I", band: "AM · 540–1600", dial: true, vu: true, vuLabel: "VU" },
+    fosforo: { brand: "VISUAUD", accent: "I", band: "CRT · 10×8", dial: true, vu: true, vuLabel: "VU" },
+    ambar: { brand: "VISUAUD", accent: "I", band: "AM · 540–1600", dial: true, vu: true, vuLabel: "VU" },
+    neon: { dial: false, vu: false },
+    terminal: { dial: false, vu: false },
+    minimal: { dial: false, vu: false },
+    glitch: { dial: false, vu: false },
+    walkie: { brand: "HT-40", accent: "", band: "CH 04 · UHF 462.637", dial: true, vu: true, vuLabel: "S" },
+    px: { brand: "PX-27", accent: "", band: "CH 19 · 27.185 MHz · PX", dial: true, vu: true, vuLabel: "S" },
+    vhf: { brand: "VHF-M", accent: "", band: "146.520 MHz · VHF FM", dial: true, vu: true, vuLabel: "S" },
+    base: { brand: "BASE", accent: "", band: "7.120 MHz · LSB · BASE", dial: true, vu: true, vuLabel: "S" },
   };
 
   const els = {
@@ -216,15 +292,29 @@
     document.querySelectorAll(".theme-chip").forEach((btn) => {
       btn.setAttribute("aria-pressed", btn.dataset.theme === id ? "true" : "false");
     });
-    const vintage = id === "radio" || id === "fosforo" || id === "ambar";
+    const chrome = THEME_CHROME[id] || {};
     const dial = document.querySelector(".dial-row");
     const vu = document.querySelector(".vu");
     const band = document.querySelector(".band");
-    if (dial) dial.hidden = !vintage;
-    if (vu) vu.hidden = !vintage;
-    if (band) {
-      band.textContent = id === "fosforo" ? "CRT · 10×8" : vintage ? "AM · 540–1600" : "";
+    const plate = document.querySelector(".brand-plate");
+    const vuLabel = vu && vu.querySelector("span");
+    if (dial) dial.hidden = !chrome.dial;
+    if (vu) vu.hidden = !chrome.vu;
+    if (plate && chrome.brand) {
+      plate.textContent = "";
+      plate.appendChild(document.createTextNode(chrome.brand));
+      if (chrome.accent) {
+        const mark = document.createElement("span");
+        mark.textContent = chrome.accent;
+        plate.appendChild(mark);
+      }
     }
+    if (band) band.textContent = chrome.band || "";
+    if (vuLabel) vuLabel.textContent = chrome.vuLabel || "VU";
+  }
+
+  function isRoundKnob(id) {
+    return id === "radio" || id === "fosforo" || id === "ambar" || id === "px";
   }
 
   function syncControls() {
@@ -633,8 +723,9 @@
     ctx.save();
     ctx.strokeStyle = hexToRgba(color, 0.22);
     ctx.lineWidth = 1;
-    const cols = 10;
-    const rows = 8;
+    const fine = !!(THEMES[state.theme] && THEMES[state.theme].fineGrid);
+    const cols = fine ? 20 : 10;
+    const rows = fine ? 12 : 8;
     ctx.beginPath();
     for (let i = 0; i <= cols; i++) {
       const x = (w * i) / cols;
@@ -652,6 +743,30 @@
     ctx.moveTo(0, h / 2);
     ctx.lineTo(w, h / 2);
     ctx.stroke();
+    if (fine) {
+      ctx.strokeStyle = hexToRgba(color, 0.28);
+      ctx.beginPath();
+      for (let i = 0; i <= cols; i++) {
+        const x = (w * i) / cols;
+        ctx.moveTo(x, h / 2 - 4);
+        ctx.lineTo(x, h / 2 + 4);
+      }
+      for (let j = 0; j <= rows; j++) {
+        const y = (h * j) / rows;
+        ctx.moveTo(w / 2 - 4, y);
+        ctx.lineTo(w / 2 + 4, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawLcdMatrix(ctx, w, h) {
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+    for (let y = 0; y < h; y += 3) {
+      for (let x = 0; x < w; x += 3) ctx.fillRect(x + 2, y + 2, 1, 1);
+    }
     ctx.restore();
   }
 
@@ -763,6 +878,10 @@
       radio: "#1a140c",
       fosforo: "#041004",
       ambar: "#1a1008",
+      walkie: "#10160c",
+      px: "#1a0a08",
+      vhf: "#07141c",
+      base: "#0c1216",
     };
     vuCtx.fillStyle = vuFace[state.theme] || "#1a140c";
     const radius = Math.min(w * 0.46, Math.max(24, h - 16));
@@ -838,6 +957,7 @@
     strokeWave(scopeCtx, w, waveH, state.lineColor, state.thickness, state.glow);
     if (state.spectrum) drawSpectrum(scopeCtx, w, waveH, h - waveH);
     if (THEMES[state.theme] && THEMES[state.theme].scanlines) drawScanlines(scopeCtx, w, h);
+    if (THEMES[state.theme] && THEMES[state.theme].lcd) drawLcdMatrix(scopeCtx, w, h);
 
     drawVu(rms);
     const db = (20 * Math.log10(rms + 1e-6)).toFixed(1);
@@ -894,6 +1014,10 @@
       terminal: "#020802",
       minimal: "#f4f1ea",
       glitch: "#120814",
+      walkie: "#1a1d18",
+      px: "#1a1c1f",
+      vhf: "#12161a",
+      base: "#161a1e",
     };
     const cabinetFallback = {
       radio: "#3d2616",
@@ -903,6 +1027,10 @@
       terminal: "#041004",
       minimal: "#fffdf8",
       glitch: "#1a0c20",
+      walkie: "#2a2e28",
+      px: "#2a2d32",
+      vhf: "#1c2329",
+      base: "#2a3138",
     };
     return {
       page: solidCssColor(body.backgroundColor, solidCssColor(body.getPropertyValue("--page"), pageFallback[state.theme] || "#1a120c")),
@@ -937,6 +1065,35 @@
       const g = ctx.createLinearGradient(0, 0, 0, h);
       g.addColorStop(0, "#3a2416");
       g.addColorStop(1, "#1c120c");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "walkie") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#3a3f36");
+      g.addColorStop(1, "#1c201b");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "px") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#4a5058");
+      g.addColorStop(0.12, "#2c3036");
+      g.addColorStop(1, "#1a1d22");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "vhf") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#2a333b");
+      g.addColorStop(1, "#141a1f");
+      ctx.fillStyle = g;
+      return;
+    }
+    if (state.theme === "base") {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#3d464e");
+      g.addColorStop(1, "#1c2228");
       ctx.fillStyle = g;
       return;
     }
@@ -1001,16 +1158,24 @@
       const band = document.querySelector(".band");
       const brandBox = boxOf(brand, origin);
       const bandBox = boxOf(band, origin);
-      panelCtx.font = "700 13px Palatino, Georgia, serif";
+      const chrome = THEME_CHROME[state.theme] || {};
+      const brandFont = state.theme === "radio" || state.theme === "fosforo" || state.theme === "ambar"
+        ? "700 13px Palatino, Georgia, serif"
+        : "700 13px Courier New, monospace";
+      panelCtx.font = brandFont;
       panelCtx.textBaseline = "middle";
-      if ("letterSpacing" in panelCtx) panelCtx.letterSpacing = "0.28em";
+      if ("letterSpacing" in panelCtx) {
+        panelCtx.letterSpacing = chrome.accent ? "0.28em" : "0.12em";
+      }
       panelCtx.fillStyle = paint.ink;
-      panelCtx.fillText("VISUAUD", brandBox.x, brandBox.y + brandBox.h / 2);
-      const visuaudW = panelCtx.measureText("VISUAUD").width;
-      panelCtx.fillStyle = paint.accent;
-      panelCtx.fillText("I", brandBox.x + visuaudW, brandBox.y + brandBox.h / 2);
+      panelCtx.fillText(chrome.brand || brand.textContent, brandBox.x, brandBox.y + brandBox.h / 2);
+      if (chrome.accent) {
+        const brandW = panelCtx.measureText(chrome.brand || "").width;
+        panelCtx.fillStyle = paint.accent;
+        panelCtx.fillText(chrome.accent, brandBox.x + brandW, brandBox.y + brandBox.h / 2);
+      }
       if ("letterSpacing" in panelCtx) panelCtx.letterSpacing = "0px";
-      panelCtx.fillStyle = paint.muted;
+      panelCtx.fillStyle = getComputedStyle(band).color || paint.muted;
       panelCtx.font = "12px Courier New, monospace";
       panelCtx.textAlign = "right";
       panelCtx.fillText(band.textContent, bandBox.x + bandBox.w, bandBox.y + bandBox.h / 2);
@@ -1031,17 +1196,16 @@
         panelCtx.font = "11px Courier New, monospace";
         panelCtx.textAlign = "center";
         panelCtx.textBaseline = "middle";
-        panelCtx.fillText("VU", labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
+        panelCtx.fillText(vuLabel.textContent || "VU", labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         panelCtx.textAlign = "start";
       }
     }
 
-    const vintage = state.theme === "radio" || state.theme === "fosforo" || state.theme === "ambar";
     if (state.footerMode === "knobs") {
       [els.facePlay, els.faceMute].forEach((btn) => {
         const b = boxOf(btn, origin);
         panelCtx.beginPath();
-        if (vintage) {
+        if (isRoundKnob(state.theme)) {
           const cx = b.x + b.w / 2;
           const cy = b.y + b.h / 2;
           const radius = Math.min(b.w, b.h) / 2;
@@ -1054,6 +1218,10 @@
             knob.addColorStop(0, "#ffe0b0");
             knob.addColorStop(0.46, "#b86a1c");
             knob.addColorStop(1, "#3a1c08");
+          } else if (state.theme === "px") {
+            knob.addColorStop(0, "#f4f7fa");
+            knob.addColorStop(0.42, "#9aa3ad");
+            knob.addColorStop(1, "#4d555e");
           } else {
             knob.addColorStop(0, "#f0d7a8");
             knob.addColorStop(0.44, "#8a6230");
@@ -1062,14 +1230,23 @@
           panelCtx.arc(cx, cy, radius, 0, Math.PI * 2);
           panelCtx.fillStyle = knob;
           panelCtx.fill();
-          panelCtx.fillStyle = state.theme === "fosforo" ? "#041004" : "#1a120c";
+          panelCtx.fillStyle = state.theme === "fosforo" ? "#041004" : state.theme === "px" ? "#1a1d22" : "#1a120c";
         } else {
-          drawRoundRect(panelCtx, b.x, b.y, b.w, b.h, state.theme === "minimal" ? 999 : 10);
-          panelCtx.fillStyle = paint.btn;
+          const radius = state.theme === "minimal" ? 999 : state.theme === "walkie" ? 8 : state.theme === "vhf" ? 6 : state.theme === "base" ? 4 : 10;
+          drawRoundRect(panelCtx, b.x, b.y, b.w, b.h, radius);
+          if (state.theme === "base") {
+            const metal = panelCtx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+            metal.addColorStop(0, "#c5ccd3");
+            metal.addColorStop(0.48, "#7d868f");
+            metal.addColorStop(1, "#4c545c");
+            panelCtx.fillStyle = metal;
+          } else {
+            panelCtx.fillStyle = paint.btn;
+          }
           panelCtx.fill();
           panelCtx.strokeStyle = paint.border;
           panelCtx.stroke();
-          panelCtx.fillStyle = paint.btnInk;
+          panelCtx.fillStyle = state.theme === "base" ? "#12161a" : paint.btnInk;
         }
         panelCtx.font = "700 11px sans-serif";
         panelCtx.textAlign = "center";
