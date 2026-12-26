@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#1a120c">
-  <meta name="description" content="Rádios Visuaudi: cada aparelho emoldura o espectro e a forma de onda da voz. Tudo roda no navegador.">
+  <meta name="description" content="Rádios Visuaudi: aparelhos antigos e de radiocomunicação emolduram o espectro e a forma de onda da voz. Tudo roda no navegador.">
   <title>Temas de rádio — Visuaudi | intimorato.dev</title>
   <link rel="stylesheet" href="../../../site.css">
   <link rel="stylesheet" href="style.css">
@@ -27,7 +27,7 @@
     <header class="masthead">
       <p class="eyebrow">Visuaudi · Temas de rádio</p>
       <h1>Rádios com espectro</h1>
-      <p class="lede">Quatro aparelhos, cada um com corpo, sintonizador e botões. O mesmo áudio alimenta todos os visores: demonstração, microfone ou arquivo.</p>
+      <p class="lede">Sete aparelhos, cada um com corpo, sintonizador e botões. O mesmo áudio alimenta todos os visores: demonstração, microfone ou arquivo.</p>
       <p class="back"><a href="../index.html">Voltar ao oscilograma</a></p>
     </header>
 
@@ -133,6 +133,157 @@
         </div>
         <h2>Painel digital</h2>
         <p>Aparelho moderno, visor LCD ciano e botões retos. O espectro acompanha o mesmo áudio dos outros rádios.</p>
+      </article>
+    </section>
+
+    <section class="radios radios-radiocom" aria-labelledby="radiocom-title">
+      <h2 id="radiocom-title" class="radiocom-title">Radiocomunicação</h2>
+
+      <article class="radio radio-ht" data-radio="ht380">
+        <div class="set">
+          <div class="ht-antenna" aria-hidden="true"></div>
+          <div class="ht-top">
+            <span class="ht-knob ht-vol" aria-hidden="true"><i></i></span>
+            <button type="button" class="ht-knob ht-ch tune" aria-label="Canal do HT-380"><i></i></button>
+            <span class="ht-orange" aria-hidden="true"></span>
+          </div>
+          <div class="ht-shell">
+            <div class="ht-side" aria-hidden="true">
+              <span class="ht-ptt"></span>
+              <span class="ht-sidebtn"></span>
+              <span class="ht-sidebtn"></span>
+            </div>
+            <div class="ht-front">
+              <div class="ht-speaker" aria-hidden="true">
+                <span class="ht-grille"></span>
+                <p class="ht-mark"><strong>HT-380</strong><span>MIC</span></p>
+              </div>
+              <div class="visor">
+                <canvas width="280" height="118" aria-label="Visor LCD do walkie-talkie HT-380"></canvas>
+                <p class="ht-readout readout">CH 04 · UHF</p>
+              </div>
+              <div class="ht-nav" aria-hidden="true">
+                <span class="nav-x">X</span>
+                <span class="nav-up"></span>
+                <span class="nav-ok">✓</span>
+                <span class="nav-left"></span>
+                <span class="nav-down"></span>
+                <span class="nav-right"></span>
+              </div>
+              <div class="ht-pad" aria-hidden="true">
+                <span>1</span><span>2<small>ABC</small></span><span>3<small>DEF</small></span>
+                <span>4<small>GHI</small></span><span>5<small>JKL</small></span><span>6<small>MNO</small></span>
+                <span>7<small>PQRS</small></span><span>8<small>TUV</small></span><span>9<small>WXYZ</small></span>
+                <span>*</span><span>0</span><span>#</span>
+              </div>
+              <div class="knobs">
+                <button type="button" class="knob power" aria-pressed="true">Liga</button>
+                <button type="button" class="knob mode" aria-pressed="false">Onda</button>
+                <button type="button" class="knob tone">Tom</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <h2>Walkie-talkie HT-380</h2>
+        <p>Portátil de UHF com antena, LCD oliva e teclado. O canal muda no botão de cima e o visor mostra a onda ou o espectro.</p>
+      </article>
+
+      <article class="radio radio-px" data-radio="px497">
+        <div class="set">
+          <div class="px-bezel">
+            <div class="px-face">
+              <div class="px-left">
+                <div class="smeter" aria-hidden="true">
+                  <div class="smeter-scale"><span>1</span><span>3</span><span>5</span><span>7</span><span>9</span><span>+30</span></div>
+                  <div class="smeter-needle"></div>
+                  <p>S / RF</p>
+                </div>
+                <div class="mic-jack" aria-hidden="true"><i></i><span>MIC</span></div>
+              </div>
+              <div class="px-center">
+                <div class="px-toggles" aria-hidden="true">
+                  <span>MODE</span><span>R.B.</span><span>NB/ANL</span><span>+10KHz</span>
+                </div>
+                <div class="visor">
+                  <canvas width="460" height="132" aria-label="Visor verde do rádio PX-497"></canvas>
+                </div>
+                <div class="px-mini" aria-hidden="true">
+                  <span><i></i>VOL/SQL</span>
+                  <span><i></i>MIC/RF</span>
+                  <span><i></i>VOL/DEL</span>
+                  <span><i></i>BAND</span>
+                </div>
+              </div>
+              <div class="px-right">
+                <p class="px-brand">PX-497</p>
+                <div class="px-seg readout" aria-live="polite">19</div>
+                <p class="px-freq">27.185 MHz</p>
+                <button type="button" class="px-selector tune" aria-label="Canal do rádio PX-497"><i></i></button>
+              </div>
+            </div>
+            <div class="knobs">
+              <button type="button" class="knob power" aria-pressed="true">Liga</button>
+              <button type="button" class="knob mode" aria-pressed="true">Espectro</button>
+              <button type="button" class="knob tone">Tom</button>
+            </div>
+          </div>
+        </div>
+        <h2>Rádio PX cromado</h2>
+        <p>PX móvel com moldura cromada, luz verde, medidor S/RF e canal em 7 segmentos. O seletor grande troca o canal.</p>
+      </article>
+
+      <article class="radio radio-base" data-radio="basek3">
+        <div class="set">
+          <div class="k3-chassis">
+            <div class="k3-top">
+              <div class="k3-flank" aria-hidden="true">
+                <span>BAND</span><span>MODE</span><span>POWER</span>
+                <span>MENU</span><span>DISP</span><span>XMIT</span>
+              </div>
+              <div class="k3-screen">
+                <div class="k3-meta">
+                  <span class="k3-smeter" aria-hidden="true"><i></i></span>
+                  <span class="k3-scale" aria-hidden="true">S1 3 5 7 9 20 40 60</span>
+                  <span class="k3-flags" aria-hidden="true">TX RX FL2</span>
+                </div>
+                <p class="k3-freq readout">14.073.44 USB</p>
+                <div class="visor">
+                  <canvas width="520" height="118" aria-label="Visor âmbar da estação base BASE-K3"></canvas>
+                </div>
+              </div>
+              <div class="k3-flank k3-right" aria-hidden="true">
+                <span>VFO A/B</span><span>PRE</span>
+                <span>AGC</span><span>NB</span>
+                <span>NR</span><span>DISP</span>
+                <div class="k3-mpad"><b>M1</b><b>M2</b><b>M3</b><b>M4</b><b>REC</b></div>
+              </div>
+            </div>
+            <div class="k3-bottom">
+              <div class="k3-jacks" aria-hidden="true">
+                <span>PHONES</span><span>MIC</span>
+              </div>
+              <div class="k3-small" aria-hidden="true">
+                <span><i></i>AF/SUB</span>
+                <span><i></i>RF/SQL</span>
+                <span><i></i>SHIFT</span>
+                <span><i></i>WIDTH</span>
+                <span><i></i>CMP/PWR</span>
+              </div>
+              <div class="k3-vfo-wrap">
+                <button type="button" class="k3-vfo tune" aria-label="Sintonia VFO A da BASE-K3"><i></i></button>
+                <em>VFO A</em>
+              </div>
+              <div class="k3-vfob" aria-hidden="true"><i></i><em>VFO B</em></div>
+            </div>
+            <div class="knobs">
+              <button type="button" class="knob power" aria-pressed="true">Liga</button>
+              <button type="button" class="knob mode" aria-pressed="true">Espectro</button>
+              <button type="button" class="knob tone">Tom</button>
+            </div>
+          </div>
+        </div>
+        <h2>Estação base HF</h2>
+        <p>Transceptor de bancada com LCD âmbar, teclas claras e VFO grande. Girar o VFO A atualiza a frequência no visor.</p>
       </article>
     </section>
   </main>

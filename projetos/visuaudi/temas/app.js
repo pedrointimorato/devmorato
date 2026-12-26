@@ -27,7 +27,34 @@
       background: "#070814",
       glow: 18,
     },
+    ht380: {
+      mode: "wave",
+      colors: ["#1c2414", "#243018", "#3a2a10"],
+      background: "#9aa484",
+      glow: 0,
+      lcd: true,
+    },
+    px497: {
+      mode: "spectrum",
+      colors: ["#39ff6a", "#b6ff4a", "#7dffc8"],
+      background: "#031208",
+      glow: 16,
+    },
+    basek3: {
+      mode: "spectrum",
+      colors: ["#3a1804", "#5a2208", "#1a0c04"],
+      background: "#e3942a",
+      glow: 0,
+      lcd: true,
+    },
   };
+
+  const CB_MHZ = [
+    26.965, 26.975, 26.985, 27.005, 27.015, 27.025, 27.035, 27.055, 27.065, 27.075,
+    27.085, 27.105, 27.115, 27.125, 27.135, 27.155, 27.165, 27.175, 27.185, 27.205,
+    27.215, 27.225, 27.255, 27.235, 27.245, 27.265, 27.275, 27.285, 27.295, 27.305,
+    27.315, 27.325, 27.335, 27.345, 27.355, 27.365, 27.375, 27.385, 27.395, 27.405,
+  ];
 
   const els = {
     status: document.getElementById("status"),
@@ -42,12 +69,18 @@
   const radios = [...document.querySelectorAll(".radio")].map((root) => {
     const id = root.dataset.radio;
     const preset = RADIOS[id];
+    if (!preset) return null;
     return {
       id,
       root,
       canvas: root.querySelector("canvas"),
       ctx: root.querySelector("canvas").getContext("2d"),
       needle: root.querySelector(".needle"),
+      meterNeedle: root.querySelector(".smeter-needle"),
+      smeterBar: root.querySelector(".k3-smeter i"),
+      tuneBtn: root.querySelector(".tune"),
+      readout: root.querySelector(".readout"),
+      freqLabel: root.querySelector(".px-freq"),
       powerBtn: root.querySelector(".knob.power"),
       modeBtn: root.querySelector(".knob.mode"),
       toneBtn: root.querySelector(".knob.tone"),
@@ -57,8 +90,10 @@
       colors: preset.colors,
       background: preset.background,
       glow: preset.glow,
+      lcd: !!preset.lcd,
+      tune: id === "ht380" ? 4 : id === "px497" ? 19 : id === "basek3" ? 14073.44 : 0,
     };
-  });
+  }).filter((radio) => radio && radio.canvas && radio.powerBtn && radio.modeBtn && radio.toneBtn);
 
   const state = {
     source: "none",
@@ -350,9 +385,14 @@
     ctx.fillRect(0, 0, w, h);
     if (!radio.on) return;
 
+    if (radio.lcd) {
+      ctx.fillStyle = hexToRgba(radio.id === "ht380" ? "#1c2414" : "#5a2a08", 0.08);
+      for (let y = 2; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+    }
+
     if (radio.mode === "spectrum" && analyser) {
       analyser.getByteFrequencyData(freqScratch);
-      const bars = radio.id === "transistor" ? 28 : 42;
+      const bars = radio.id === "transistor" || radio.id === "ht380" ? 28 : radio.id === "basek3" ? 48 : 42;
       const bw = w / bars;
       ctx.shadowColor = color;
       ctx.shadowBlur = radio.glow;
@@ -369,7 +409,7 @@
       const mid = h / 2;
       const amp = h * 0.38;
       ctx.strokeStyle = color;
-      ctx.lineWidth = radio.id === "baquelite" ? 1.8 : 2.2;
+      ctx.lineWidth = radio.id === "baquelite" || radio.lcd ? 1.8 : 2.2;
       ctx.shadowColor = color;
       ctx.shadowBlur = radio.glow;
       ctx.beginPath();
@@ -393,6 +433,49 @@
         radio.needle.style.transform = "none";
       }
     }
+
+    const level = radio.on ? Math.max(0.06, Math.min(0.94, rms * 3.4)) : 0.06;
+    if (radio.meterNeedle) {
+      radio.meterNeedle.style.transform = `rotate(${-58 + level * 116}deg)`;
+    }
+    if (radio.smeterBar) {
+      radio.smeterBar.style.width = `${Math.round(level * 100)}%`;
+    }
+  }
+
+  function formatK3(khz) {
+    const mhz = khz / 1000;
+    const whole = Math.floor(mhz);
+    const frac = Math.round((mhz - whole) * 100000);
+    const digits = String(frac).padStart(5, "0");
+    return `${whole}.${digits.slice(0, 3)}.${digits.slice(3)} USB`;
+  }
+
+  function syncTune(radio) {
+    if (radio.id === "ht380" && radio.readout) {
+      const ch = String(radio.tune).padStart(2, "0");
+      radio.readout.textContent = `CH ${ch} · UHF`;
+    } else if (radio.id === "px497") {
+      const ch = Math.max(1, Math.min(40, radio.tune));
+      if (radio.readout) radio.readout.textContent = String(ch).padStart(2, "0");
+      if (radio.freqLabel) radio.freqLabel.textContent = `${CB_MHZ[ch - 1].toFixed(3)} MHz`;
+    } else if (radio.id === "basek3" && radio.readout) {
+      radio.readout.textContent = formatK3(radio.tune);
+    }
+    if (radio.tuneBtn) {
+      radio.tuneBtn.style.setProperty("--turn", `${(radio.tune * 18) % 360}deg`);
+    }
+  }
+
+  function stepTune(radio, dir) {
+    if (radio.id === "ht380") {
+      radio.tune = ((radio.tune - 1 + dir + 16) % 16) + 1;
+    } else if (radio.id === "px497") {
+      radio.tune = ((radio.tune - 1 + dir + 40) % 40) + 1;
+    } else if (radio.id === "basek3") {
+      radio.tune = Math.max(14000, Math.min(14350, Math.round((radio.tune + dir * 0.1) * 100) / 100));
+    }
+    syncTune(radio);
   }
 
   function drawFrame() {
@@ -432,6 +515,14 @@
     radio.toneBtn.addEventListener("click", () => {
       radio.colorIndex = (radio.colorIndex + 1) % radio.colors.length;
     });
+    if (radio.tuneBtn) {
+      syncTune(radio);
+      radio.tuneBtn.addEventListener("click", () => stepTune(radio, 1));
+      radio.tuneBtn.addEventListener("wheel", (ev) => {
+        ev.preventDefault();
+        stepTune(radio, ev.deltaY > 0 ? -1 : 1);
+      }, { passive: false });
+    }
   }
 
   function bind() {
